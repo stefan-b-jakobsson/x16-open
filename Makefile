@@ -20,6 +20,7 @@ KERNEL_SOURCES = \
 	kernel/sys/jmptable.asm \
 	kernel/drivers/i2c.asm \
 	kernel/drivers/ps2kbd.asm \
+	kernel/drivers/sdcard.asm \
 	kernel/drivers/terminal.asm \
 	kernel/shell/shell.asm \
 	kernel/sys/device.asm \
@@ -39,16 +40,26 @@ KEYMAP_SOURCES = \
 	keymap/keymap.asm
 
 FONT_SOURCES = \
-	font/latin9.asm
+	font/PXLfont88665B-RF2.4-Latin9.asm
+
+FAT32_SOURCES = \
+	fat32/fat32.s \
+	fat32/mkfs.s \
+	fat32/sdcard.s \
+	fat32/text_input.s \
+	fat32/match.s \
+	fat32/main.s
 
 BANK_BINS = \
 	$(BUILD_DIR)/kernel.bin \
 	$(BUILD_DIR)/keymap.bin \
-	$(BUILD_DIR)/font.bin
+	$(BUILD_DIR)/font.bin \
+	$(BUILD_DIR)/fat32.bin \
 
 KERNEL_OBJS = $(addprefix $(BUILD_DIR)/, $(KERNEL_SOURCES:.asm=.o))
 KEYMAP_OBJS  = $(addprefix $(BUILD_DIR)/, $(KEYMAP_SOURCES:.asm=.o))
 FONT_OBJS  = $(addprefix $(BUILD_DIR)/, $(FONT_SOURCES:.asm=.o))
+FAT32_OBJS  = $(addprefix $(BUILD_DIR)/, $(FAT32_SOURCES:.s=.o))
 
 # Wrapper for findsymbols that escapes the output and guards against non-zero exit codes
 define findsymbols
@@ -97,3 +108,11 @@ $(BUILD_DIR)/font.bin: $(FONT_OBJS) $(FONT_DEPS)
 	@mkdir -p $$(dirname $@)
 	cc65 -E -o $(BUILD_DIR)/font.cfg $(CONF_DIR)/font.cfg
 	$(LD) -C $(BUILD_DIR)/font.cfg $(FONT_OBJS) -o $@
+
+# Bank 3: FAT32
+$(BUILD_DIR)/fat32.bin: $(FAT32_OBJS) $(FAT32_DEPS) $(CONF_DIR)/fat32.cfg
+	@mkdir -p $$(dirname $@)
+	cc65 -E -o $(BUILD_DIR)/fat32.cfg $(CONF_DIR)/fat32.cfg
+	$(LD) -C $(BUILD_DIR)/fat32.cfg $(FAT32_OBJS) -o $@ -m $(BUILD_DIR)/fat32.map -Ln $(BUILD_DIR)/fat32.sym \
+	$(call findsymbols,${BUILD_DIR}/kernel.sym,bank_save fat32_bufptr fat32_lfn_bufptr fat32_ptr fat32_ptr2 krn_ptr1) \
+	$(call findsymbols,${BUILD_DIR}/kernel.sym,fat32_dirent fat32_errno fat32_readonly fat32_size skip_mask)

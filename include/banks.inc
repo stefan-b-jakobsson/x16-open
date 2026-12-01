@@ -2,6 +2,7 @@
 BANK_KERNAL  = $00
 BANK_KEYBD   = $01
 BANK_FONT    = $02
+BANK_FAT32	 = $03
 
 ; *****************************************************************************
 ; Purpose...............: These macros are used to safely set the Kernel's
@@ -61,4 +62,21 @@ BANK_FONT    = $02
 .macro KVARS_END_TRASH_X_NZ
 	plx
 	stx ram_bank
+.endmacro
+
+.macro FAT32_BANKING_START
+	.import bank_save
+	pha
+	lda ram_bank
+	sta bank_save
+	stz ram_bank
+	pla
+.endmacro
+
+.macro FAT32_BANKING_END
+	.import bank_save
+	pha
+	lda bank_save
+	sta ram_bank
+	pla
 .endmacro

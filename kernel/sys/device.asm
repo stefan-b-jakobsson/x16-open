@@ -37,6 +37,7 @@
 .import ft_flags, ft_driver
 .import terminal_dispatch
 .import ps2kbd_dispatch
+.import sdcard_dispatch
 .import file_open
 
 ; *****************************************************************************
@@ -104,7 +105,14 @@ dt_flags:   .res DRIVER_COUNT
     ; TODO...
 
     ; Register SD card device driver
-    ; TODO...
+    lda #<sdcard_dispatch
+    sta r0
+    lda #>sdcard_dispatch
+    sta r1
+    stz r2
+    ldx #DEVICE_SDCARD
+    jsr device_register
+    bcc err
 
 exit:
     plp ; Restore IRQ

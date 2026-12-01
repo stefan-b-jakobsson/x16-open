@@ -145,11 +145,12 @@ search:
     bne err_invalid ; Invalid file handle
 
     ldx #0
-    lda ft_flags,x
+:   lda ft_flags,x
     bpl prepare ; Bit 7 clear, file handle available
     inx
     cpx #FILE_COUNT
     bcs err_toomany ; Too many files
+    bra :-
 
 prepare:
     ; Prepare to call device driver
@@ -284,7 +285,7 @@ err:
 ; Credits...............: New implementation
 .proc file_read_byte
     ; Verify file handle is valid
-:   cpx #FILE_COUNT
+    cpx #FILE_COUNT
     bcc isopen
 
     cpx #$80
@@ -298,7 +299,7 @@ err:
 
 isopen:
     ; Verify file opened for reading
-    lda ft_flags,x
+:   lda ft_flags,x
     bpl err_notopen ; Not open
     and #FILE_FOR_READING
     beq err_invalid ; Not open for reading
