@@ -3,7 +3,7 @@
 .export keymap
 .exportzp imparm
 
-.exportzp bank_save, fat32_bufptr, fat32_lfn_bufptr, fat32_ptr, fat32_ptr2, krn_ptr1
+.exportzp bank_save, fat32_bufptr, fat32_lfn_bufptr, fat32_ptr, fat32_ptr2, krn_ptr1, zp_temp
 .export fat32_dirent, fat32_size, fat32_errno, fat32_readonly, skip_mask
 
 .struct dirent               ; FILE             PARTITION
@@ -20,6 +20,7 @@
 .endstruct
 
 .segment "K_ZP"
+    zp_temp: .res 4
     imparm: .res 1
 
 .segment "K_LRAM"

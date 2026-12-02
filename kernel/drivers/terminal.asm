@@ -34,6 +34,7 @@
 .export terminal_dispatch
 
 ; Imports
+.importzp temp, zp_temp
 .import fetch
 .import device_call
 .import stdin_read, file_read_byte
@@ -46,7 +47,6 @@ VERA_SCREEN_ADDR = screen_addr
 ; *****************************************************************************
 ; Purpose...............: Terminal driver dispatch function
 ; Input.................: Y         Driver function ID
-;                         Further input as required by the driver function
 ; Output................: According to driver function documentation
 ; Preparatory routines..: None
 ; Errors................: C         Set on error
@@ -84,28 +84,28 @@ jmp_table:
 ; Output................: None
 ; Preparatory routines..: None
 ; Errors................: None
-; Preserved registers...: None
+; Registers affected....: A, X, Y, P
 ; Credits...............: New implementation, not based on previous work
 .proc on_register
+vera_wait_ready:
+	lda #42
+	sta VERA_ADDR_L
+	lda VERA_ADDR_L
+	cmp #42
+	bne vera_wait_ready
+    
     ; Set line return index
     stz return_index
 
-    ; Set screen dimensions
-    lda #80
-    sta screen_width
-    lda #60
-    sta screen_height
-
-    ; Set default color
+    ; Set default colors
     lda #$61
     sta color
     sta color_backup
     lda #$10
     sta color_background
 
-    ; Reset VERA + DCSEL=0 + ADDRSEL=0
-    lda #$80
-    sta VERA_CTRL
+    ; DCSEL=0 + ADDRSEL=0
+    stz VERA_CTRL
 
     ; Upload charset to VERA
     stz VERA_ADDR_L
@@ -115,19 +115,19 @@ jmp_table:
     sta VERA_ADDR_H
 
     lda #$00    ; Set font start address, $c000
-    sta r0
+    sta zp_temp
     lda #$c0
-    sta r1
+    sta zp_temp+1
 
     ldy #0
-:   lda #r0
+:   lda #zp_temp
     ldx #2      ; Bank 2
     jsr fetch
     sta VERA_DATA0
     iny
     bne :-
-    inc r1
-    lda r1
+    inc zp_temp+1
+    lda zp_temp+1
     cmp #$c8
     bcc :-
     
@@ -154,7 +154,7 @@ jmp_table:
 
     ; Exit function
     clc
-    lda #(DEVICE_READING | DEVICE_WRITING | DEVICE_ENABLE_IRQ)
+    lda #DEVICE_READING | DEVICE_WRITING | DEVICE_ENABLE_IRQ
     rts
 .endproc
 
@@ -164,11 +164,11 @@ jmp_table:
 ; Output................: A         Kernel file flags
 ; Preparatory routines..: None
 ; Errors................: None
-; Preserved registers...: None
+; Registers affected....: A, Y, P
 ; Credits...............: New implementation, not based on previous work
 .proc open
     ldy #0
-    lda #%10001011
+    lda #FILE_FOR_READING | FILE_FOR_WRITING
     clc
     rts
 .endproc
@@ -180,9 +180,10 @@ jmp_table:
 ; Output................: A         
 ; Preparatory routines..: None
 ; Errors................: None
-; Preserved registers...: None
+; Registers affected....: A, X, Y, P
 ; Credits...............: New implementation, not based on previous work
 .proc read_byte
+    ; If return_index > 0, a line is being returned
     lda return_index
     bne next_char
 
@@ -191,16 +192,16 @@ read_keyboard:
     lda #1
     sta cursor_state
 
-loop:
+until_cr:
     ldx #STDKEYBOARD
     jsr file_read_byte
     cmp #13
-    beq return_line
+    beq return_char
     sta r0
     jsr write_byte
-    bra loop
+    bra until_cr
 
-return_line:
+return_char:
     ; Disable cursor
     stz cursor_state
     jsr cursor_hide
@@ -217,6 +218,7 @@ next_char:
     cmp screen_width
     bcc :+
 
+    ; Last char
     stz return_index
     lda #13
     sta r0
@@ -224,7 +226,8 @@ next_char:
     lda #0
     rts
 
-:   inc return_index
+:   ; Return char
+    inc return_index
     lda VERA_DATA0
     rts
 .endproc
@@ -238,6 +241,7 @@ next_char:
 ; Preserved registers...: None
 ; Credits...............: New implementation, not based on previous work
 .proc write_byte
+    ; Assert byte value is not 0 (NULL)
     lda r0
     bne :+
     rts
@@ -250,13 +254,8 @@ next_char:
     plp ; Restore P
     pha
 
-    ; Setup VERA address to cursor position
-    jsr vera_to_cursor
-
     ; Hide cursor
-    inc VERA_ADDR_L
-    lda color_backup
-    sta VERA_DATA0
+    jsr cursor_hide
 
     ; Get byte value
     lda r0
@@ -269,43 +268,44 @@ controlcode_lower:
     ; Yes, jump to control code handler
     asl
     tax
-    jmp (cc_jmptbl,x)
+    bra controlcode_call
 
 controlcode_upper:
     ; Check if upper control code range ($80-9f)
     cmp #$80
     bcc print
     cmp #$a0
-    bcs print
+    bcs print ; It's not a control code, proceed and print
     
     ; Yes, jump to control code handler
     sec
     sbc #$60
     asl
     tax
+
+controlcode_call:
+    ldy #>(restore_cursor-1)    ; Push return address high
+    phy
+    ldy #<(restore_cursor-1)    ; Push return address low
+    phy
     jmp (cc_jmptbl,x)
 
 print:
     ; Set color
     ldx color
     stx VERA_DATA0
-    dec VERA_ADDR_L
 
-    ; Output char
+    ; Store char
+    dec VERA_ADDR_L
     sta VERA_DATA0
 
-    ; Move cursor position
-    inc terminal_x
-    lda terminal_x
-    cmp #80
-    bcc restore_cursor
-    stz terminal_x
-    inc terminal_y
+    ; Move cursor
+    jsr cc_crs_right
 
 restore_cursor:
     ; Enable cursor 
     pla
-    beq exit
+    beq exit ; Cursor was disabled at start of function, don't enable
     
     lda #1
     sta cursor_state
@@ -435,123 +435,12 @@ hide:
     rts
 .endproc
 
-.proc vera_backup
-    lda VERA_ADDR_L
-    sta vera
-    lda VERA_ADDR_M
-    sta vera+1
-    lda VERA_ADDR_H
-    sta vera+2
-    lda VERA_CTRL
-    sta vera+3
-    rts
-.endproc
-
-.proc vera_restore
-    lda vera
-    sta VERA_ADDR_L
-    lda vera+1
-    sta VERA_ADDR_M
-    lda vera+2
-    sta VERA_ADDR_H
-    lda vera+3
-    sta VERA_CTRL
-    rts
-.endproc
-
-; *****************************************************************************
-; Purpose...............: Get/set screen mode
-; Input.................: .C=0 => Set screen mode, .C=1 => Get screen mode
-;                         .A = New screen mode
-; Output................: .A = Screen mode
-;                         .X = Tile width
-;                         .Y = Tile height
-; Preparatory routines..: None
-; Errors................: .C = 1 if requesting to set unsupported mode
-; Registers affected....: .A, .X, .Y
-; Credits...............: New implementation, not based on previous work
-.proc screen_mode
-    bcs getmode
-
-setmode:
-    cmp #128
-    beq graphmode
-    cmp #12
-    bcc textmode
-    
-unsupported:
-    sec
-    rts
-
-graphmode:
-    ; TODO: Not yet implemented
-    sec
-    rts
-
-textmode:
-    sta screen_active_mode
-
-    ; Move screen mode to X
-    tax
-
-    ; Enable Layer 1 + Disable Layer 0 + VGA output
-    lda #%00100001
-    sta VERA_DC_VIDEO
-
-    ; Set screen params
-    lda #$02            ; DCSEL=1
-    sta VERA_CTRL
-
-    lda hstart,x
-    sta VERA_DC_HSTART
-    lda hstop,x
-    sta VERA_DC_HSTOP
-    lda vstart,X
-    sta VERA_DC_VSTART
-    lda vstop,x
-    sta VERA_DC_VSTOP
-
-    lda #$00            ; DCSEL=0
-    sta VERA_CTRL
-
-    lda hscale,x
-    sta VERA_DC_HSCALE
-    lda vscale,x
-    sta VERA_DC_VSCALE
-
-    lda width,x
-    sta screen_width
-    lda height,x
-    sta screen_height
-
-    clc
-
-getmode:
-    lda screen_active_mode
-    ldx screen_width
-    ldy screen_height
-    rts
-
-; ---------------------------------------------------------------------
-; Mode:        0    1    2    3    4    5    6    7    8    9   10   11
-; ---------------------------------------------------------------------
-hscale: .byt 128, 128,  64,  64,  64,  32,  32,  64, 128, 128,  64,  64
-vscale: .byt 128,  64, 128,  64,  32,  64,  32,  64, 129,  64, 128,  64
-hstart: .byt   0,   0,   0,   0,   0,   0,   0,  36,  16,  16,  16,  16
-hstop:  .byt 160, 160, 160, 160, 160, 160, 160, 124, 144, 144, 144, 144
-vstart: .byt   0,   0,   0,   0,   0,   0,   0,  28,  20,  20,  20,  20
-vstop:  .byt 240, 240, 240, 240, 240, 240, 240, 212, 220, 220, 220, 220
-width:  .byt  80,  80,  40,  40,  40,  20,  20,  22,  64,  64,  32,  32
-height: .byt  60,  30,  60,  30,  15,  30,  15,  23,  50,  25,  50,  25
-.endproc
-
-
 ; *****************************************************************************
 ; Control code functions
 ; Input: A      Control character
 ; *****************************************************************************
 .proc cc_null
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_swap_colors
@@ -564,7 +453,7 @@ height: .byt  60,  30,  60,  30,  15,  30,  15,  23,  50,  25,  50,  25
     asl
     sta color_background
     jsr clear_screen
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_page_down
@@ -579,7 +468,7 @@ loop2:
     dey
     bne loop
 exit:
-    jmp write_byte::restore_cursor
+    rts
 scroll:
     phy
     ldy terminal_y
@@ -589,19 +478,19 @@ scroll:
 .endproc
 
 .proc cc_stop
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_end
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_bell
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_tab
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_lf
@@ -620,7 +509,7 @@ scroll:
     beq atedge
     inc terminal_y
 exit:
-   jmp write_byte::restore_cursor
+   rts
 atedge:
     ldy terminal_y
     jsr scroll_up
@@ -628,13 +517,13 @@ atedge:
 .endproc
 
 .proc cc_rvs_on
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_home
     stz terminal_x
     stz terminal_y
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_backspace
@@ -650,7 +539,7 @@ atedge:
 attop:
     ldy #0
     jsr scroll_down
-    jmp write_byte::restore_cursor
+    rts
 notattop:
     dec terminal_y
     bra clear
@@ -662,15 +551,15 @@ clear:
     jsr vera_to_cursor
     lda #32
     sta VERA_DATA0
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_shft_tab
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_delete
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_pageup
@@ -683,7 +572,7 @@ loop2:
     dey
     bne loop
 exit:
-    jmp write_byte::restore_cursor
+    rts
 scroll:
     phy
     ldy #0
@@ -699,14 +588,14 @@ scroll:
     beq atedge    
     inc terminal_x
 exit:
-    jmp write_byte::restore_cursor
+    rts
 atedge:
     stz terminal_x
     jmp cc_crs_down
 .endproc
 
 .proc cc_shft_return
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_crs_up
@@ -714,7 +603,7 @@ atedge:
     beq atedge
     dec terminal_y
 exit:
-    jmp write_byte::restore_cursor
+    rts
 atedge:
     ldy #0
     jsr scroll_down
@@ -722,16 +611,16 @@ atedge:
 .endproc
 
 .proc cc_rvs_off
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_cls
     jsr clear_screen
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_insert
-    jmp write_byte::restore_cursor
+    rts
 .endproc
 
 .proc cc_crs_left
@@ -739,7 +628,7 @@ atedge:
     beq atedge
     dec terminal_x
 exit:
-    jmp write_byte::restore_cursor
+    rts
 atedge:
     lda screen_width
     dec
@@ -767,7 +656,7 @@ match:
     sta color_background
 
 exit:
-    jmp write_byte::restore_cursor
+    rts
 
 chars:   .byt $0a, $38, $3c, $3e, $42, $60, $6a, $6c, $6e, $70, $72, $74, $76, $78, $7c, $7e
 colors:  .byt $01, $02, $05, $06, $08, $00, $09, $0a, $0b, $0c, $0d, $0e, $0f, $04, $07, $03
@@ -777,6 +666,30 @@ colors:  .byt $01, $02, $05, $06, $08, $00, $09, $0a, $0b, $0c, $0d, $0e, $0f, $
 ; *****************************************************************************
 ; Helper functions
 ; *****************************************************************************
+
+.proc vera_backup
+    lda VERA_ADDR_L
+    sta vera
+    lda VERA_ADDR_M
+    sta vera+1
+    lda VERA_ADDR_H
+    sta vera+2
+    lda VERA_CTRL
+    sta vera+3
+    rts
+.endproc
+
+.proc vera_restore
+    lda vera
+    sta VERA_ADDR_L
+    lda vera+1
+    sta VERA_ADDR_M
+    lda vera+2
+    sta VERA_ADDR_H
+    lda vera+3
+    sta VERA_CTRL
+    rts
+.endproc
 
 ; Purpose: Set VERA address to cursor
 ; Input..: None
@@ -815,40 +728,6 @@ colors:  .byt $01, $02, $05, $06, $08, $00, $09, $0a, $0b, $0c, $0d, $0e, $0f, $
 .proc cursor_hide
     jsr vera_to_cursor
     inc VERA_ADDR_L
-    lda color_backup
-    sta VERA_DATA0
-    rts
-.endproc
-
-; Purpose: Toggles the cursor
-; Input..: VERA address set to cursor color location
-; Output.: None
-.proc toggle_cursor
-    lda cursor_state
-    cmp #60
-    beq show_cursor
-    cmp #30
-    beq hide_cursor
-    rts
-
-show_cursor:
-    lda VERA_DATA0
-    sta color_backup
-    lsr
-    lsr
-    lsr
-    lsr
-    ora color_background
-    dec VERA_ADDR_L
-    lda #$40
-    sta VERA_DATA0
-    rts
-
-hide_cursor:
-    dec VERA_ADDR_L
-    lda #32
-    sta VERA_DATA0
-    rts
     lda color_backup
     sta VERA_DATA0
     rts
@@ -1029,69 +908,91 @@ clear:
     rts
 .endproc
 
+; *****************************************************************************
+; Purpose...............: Get/set screen mode
+; Input.................: .C=0 => Set screen mode, .C=1 => Get screen mode
+;                         .A = New screen mode
+; Output................: .A = Screen mode
+;                         .X = Tile width
+;                         .Y = Tile height
+; Preparatory routines..: None
+; Errors................: .C = 1 if requesting to set unsupported mode
+; Registers affected....: A, X, Y
+; Credits...............: New implementation, not based on previous work
+.proc screen_mode
+    bcs getmode
 
-.proc default_palette
-	bcc @upload
-	ldx #<default_palette_data
-	ldy #>default_palette_data
-	rts
+setmode:
+    cmp #128
+    beq graphmode
+    cmp #12
+    bcc textmode
+    
+unsupported:
+    sec
+    rts
 
-@upload:
-	stz VERA_CTRL
-	lda #<VERA_PALETTE_BASE
-	sta VERA_ADDR_L
-	lda #>VERA_PALETTE_BASE
-	sta VERA_ADDR_M
-	lda #(^VERA_PALETTE_BASE) | $10
-	sta VERA_ADDR_H
+graphmode:
+    ; TODO: Not yet implemented
+    sec
+    rts
 
-	ldx #0
-@1:
-	lda default_palette_data,x
-	sta VERA_DATA0
-	inx
-	bne @1
-@2:
-	lda default_palette_data+256,x
-	sta VERA_DATA0
-	inx
-	bne @2
+textmode:
+    sta screen_active_mode
 
-	rts
+    ; Move screen mode to X
+    tax
 
-default_palette_data:
-	.word $0000,$0fff,$0800,$0afe,$0c4c,$00c5,$000a,$0ee7
-	.word $0d85,$0640,$0f77,$0333,$0777,$0af6,$008f,$0bbb
-	.word $0000,$0111,$0222,$0333,$0444,$0555,$0666,$0777
-	.word $0888,$0999,$0aaa,$0bbb,$0ccc,$0ddd,$0eee,$0fff
-	.word $0211,$0433,$0644,$0866,$0a88,$0c99,$0fbb,$0211
-	.word $0422,$0633,$0844,$0a55,$0c66,$0f77,$0200,$0411
-	.word $0611,$0822,$0a22,$0c33,$0f33,$0200,$0400,$0600
-	.word $0800,$0a00,$0c00,$0f00,$0221,$0443,$0664,$0886
-	.word $0aa8,$0cc9,$0feb,$0211,$0432,$0653,$0874,$0a95
-	.word $0cb6,$0fd7,$0210,$0431,$0651,$0862,$0a82,$0ca3
-	.word $0fc3,$0210,$0430,$0640,$0860,$0a80,$0c90,$0fb0
-	.word $0121,$0343,$0564,$0786,$09a8,$0bc9,$0dfb,$0121
-	.word $0342,$0463,$0684,$08a5,$09c6,$0bf7,$0120,$0241
-	.word $0461,$0582,$06a2,$08c3,$09f3,$0120,$0240,$0360
-	.word $0480,$05a0,$06c0,$07f0,$0121,$0343,$0465,$0686
-	.word $08a8,$09ca,$0bfc,$0121,$0242,$0364,$0485,$05a6
-	.word $06c8,$07f9,$0020,$0141,$0162,$0283,$02a4,$03c5
-	.word $03f6,$0020,$0041,$0061,$0082,$00a2,$00c3,$00f3
-	.word $0122,$0344,$0466,$0688,$08aa,$09cc,$0bff,$0122
-	.word $0244,$0366,$0488,$05aa,$06cc,$07ff,$0022,$0144
-	.word $0166,$0288,$02aa,$03cc,$03ff,$0022,$0044,$0066
-	.word $0088,$00aa,$00cc,$00ff,$0112,$0334,$0456,$0668
-	.word $088a,$09ac,$0bcf,$0112,$0224,$0346,$0458,$056a
-	.word $068c,$079f,$0002,$0114,$0126,$0238,$024a,$035c
-	.word $036f,$0002,$0014,$0016,$0028,$002a,$003c,$003f
-	.word $0112,$0334,$0546,$0768,$098a,$0b9c,$0dbf,$0112
-	.word $0324,$0436,$0648,$085a,$096c,$0b7f,$0102,$0214
-	.word $0416,$0528,$062a,$083c,$093f,$0102,$0204,$0306
-	.word $0408,$050a,$060c,$070f,$0212,$0434,$0646,$0868
-	.word $0a8a,$0c9c,$0fbe,$0211,$0423,$0635,$0847,$0a59
-	.word $0c6b,$0f7d,$0201,$0413,$0615,$0826,$0a28,$0c3a
-	.word $0f3c,$0201,$0403,$0604,$0806,$0a08,$0c09,$0f0b
+    ; Enable Layer 1 + Disable Layer 0 + VGA output
+    stz VERA_CTRL
+    lda #%00100001
+    sta VERA_DC_VIDEO
+
+    ; Set screen params
+    lda #$02            ; DCSEL=1
+    sta VERA_CTRL
+
+    lda hstart,x
+    sta VERA_DC_HSTART
+    lda hstop,x
+    sta VERA_DC_HSTOP
+    lda vstart,X
+    sta VERA_DC_VSTART
+    lda vstop,x
+    sta VERA_DC_VSTOP
+
+    lda #$00            ; DCSEL=0
+    sta VERA_CTRL
+
+    lda hscale,x
+    sta VERA_DC_HSCALE
+    lda vscale,x
+    sta VERA_DC_VSCALE
+
+    lda width,x
+    sta screen_width
+    lda height,x
+    sta screen_height
+
+    clc
+
+getmode:
+    lda screen_active_mode
+    ldx screen_width
+    ldy screen_height
+    rts
+
+; ---------------------------------------------------------------------
+; Mode:        0    1    2    3    4    5    6    7    8    9   10   11
+; ---------------------------------------------------------------------
+hscale: .byt 128, 128,  64,  64,  64,  32,  32,  64, 128, 128,  64,  64
+vscale: .byt 128,  64, 128,  64,  32,  64,  32,  64, 129,  64, 128,  64
+hstart: .byt   0,   0,   0,   0,   0,   0,   0,  36,  16,  16,  16,  16
+hstop:  .byt 160, 160, 160, 160, 160, 160, 160, 124, 144, 144, 144, 144
+vstart: .byt   0,   0,   0,   0,   0,   0,   0,  28,  20,  20,  20,  20
+vstop:  .byt 240, 240, 240, 240, 240, 240, 240, 212, 220, 220, 220, 220
+width:  .byt  80,  80,  40,  40,  40,  20,  20,  22,  64,  64,  32,  32
+height: .byt  60,  30,  60,  30,  15,  30,  15,  23,  50,  25,  50,  25
 .endproc
 
 .segment "K_LRAM"
