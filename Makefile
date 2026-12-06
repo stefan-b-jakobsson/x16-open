@@ -33,6 +33,7 @@ KERNEL_SOURCES = \
 	kernel/sys/file.asm \
 	kernel/util/jsrfar.asm \
 	kernel/util/fetch.asm \
+	kernel/util/numformat.asm \
 	kernel/util/stash.asm \
 	kernel/util/lzsa.asm
 

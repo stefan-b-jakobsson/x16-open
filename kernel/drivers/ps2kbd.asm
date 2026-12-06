@@ -38,15 +38,6 @@
 .import memory_decompress_internal, fetch, fetvec
 .import keymap
 
-.segment "K_LRAM"
-BUFSIZE = 10
-buf: .res BUFSIZE
-buf_head: .res 1
-buf_tail: .res 1
-modifier_state: .res 1
-modifier_justified: .res 1
-deadkey_index: .res 1
-
 ; Modifier keys
 MOD_SHIFT       = %00000001
 MOD_CTRL        = %00000010
@@ -85,7 +76,7 @@ jmp_table:
     .word not_implemented           ; ID 20, close
     .word not_implemented           ; ID 22, ioctl
     .word on_irq                    ; ID 24, on_irq
-    .word not_implemented           ; ID 26, driver_string
+    .word driver_string             ; ID 26, driver_string
 .endproc
 
 ; *****************************************************************************
@@ -471,9 +462,30 @@ put_char:
     rts
 .endproc
 
+.proc driver_string
+    lda #<name
+    sta r0
+    lda #>name
+    sta r1
+    stz r2
+    rts
+
+name:
+    .byt "ps2kbd", 0
+.endproc
+
 modifier_keynum:
     .byt KEYCODE_LSHIFT, KEYCODE_RSHIFT, KEYCODE_LCTRL, KEYCODE_RCTRL, KEYCODE_LALT, KEYCODE_RALT
 modifier_keybit:
     .byt MOD_SHIFT, MOD_SHIFT, MOD_CTRL, MOD_CTRL, MOD_ALT, MOD_ALTGR
 bitmask:
     .byt 1, 2, 4, 8, 16, 32, 64, 128
+
+.segment "KRAM_KBD"
+    BUFSIZE = 10
+    buf: .res BUFSIZE
+    buf_head: .res 1
+    buf_tail: .res 1
+    modifier_state: .res 1
+    modifier_justified: .res 1
+    deadkey_index: .res 1

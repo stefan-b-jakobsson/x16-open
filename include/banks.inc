@@ -11,7 +11,7 @@ BANK_FAT32	 = $03
 ; Credits...............: Originally implemented in X16-rom
 ;                         Copyright Michael Steil and others, 2-clause BSD
 .macro KVARS_START
-.import kvswitch_tmp1, kvswitch_tmp2
+	.import kvswitch_tmp1, kvswitch_tmp2
 	php
 	sei
 	sta kvswitch_tmp1
@@ -41,7 +41,7 @@ BANK_FAT32	 = $03
 .endmacro
 
 .macro KVARS_START_TRASH_A_NZ
-.import kvswitch_tmp1, kvswitch_tmp2
+	.import kvswitch_tmp1, kvswitch_tmp2
 	lda ram_bank
 	pha
 	stz ram_bank

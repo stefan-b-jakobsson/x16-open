@@ -32,6 +32,7 @@
 
 ; Exports
 .export device_init, device_register, device_unregister, device_call, device_on_irq
+.export dt_addr, dt_bank, dt_flags
 
 ; Imports
 .import ft_flags, ft_driver
@@ -42,12 +43,12 @@
 
 ; *****************************************************************************
 ; Global device table
-.segment "K_LRAM"
+.segment "KRAM_DEVICE"
 dt_addr:    .res DRIVER_COUNT*2
 dt_bank:    .res DRIVER_COUNT
 dt_flags:   .res DRIVER_COUNT
 
-.CODE
+.code
 ; *****************************************************************************
 ; Purpose...............: Initializes the device table and registers the
 ;                         core device drivers:

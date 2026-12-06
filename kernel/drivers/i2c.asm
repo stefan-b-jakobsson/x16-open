@@ -14,7 +14,7 @@ ddr = d1ddra
 SDA = (1 << 0)
 SCL = (1 << 1)
 
-.segment "K_LRAM"
+.segment "KRAM_I2C"
 i2c_mutex: .res 1
 
 .CODE

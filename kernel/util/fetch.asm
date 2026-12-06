@@ -3,7 +3,10 @@
 .include "io.inc"
 .include "regs.inc"
 
-.export fetch_init, fetch, fetvec
+.export fetch_init, fetch, fetvec, fetch_string
+
+.importzp zp_temp
+.import kbuf
 
 .CODE
 ; *****************************************************************************
@@ -62,3 +65,68 @@ fetch2:
 	stx rom_bank    ;restore ROM bank
 	rts
 
+.code
+; *****************************************************************************
+; Purpose...............: Fetches a NULL terminated string to the Kernel's
+;						  buffer, named "kbuf"
+; Input.................: X		Address lo
+;						  Y		Address hi
+;						  A		Bank
+; Output................: None
+; Preparatory routines..: None
+; Errors................: C		Set if string length > 256
+; Registers affected....: A, X, Y, P
+; Credits...............: New implementation
+.proc fetch_string
+	stx zp_temp
+	sty zp_temp+1
+	tax
+	cpy #$c0
+	bcs romcopy
+
+	; Copy from RAM
+	lda ram_bank
+	pha
+	ldy #0
+ramloop:
+	stx ram_bank
+	lda (zp_temp),y
+	stz ram_bank
+	sta kbuf,y
+	beq ramend
+	iny
+	bne ramloop
+
+ramerr:
+	; String length > 256
+	pla
+	sta ram_bank
+	sec
+	rts
+
+ramend:
+	pla
+	sta ram_bank
+	clc
+	rts
+
+romcopy:
+	ldy #0
+romloop:
+	lda #zp_temp
+	ldx r2
+	jsr fetch
+	sta kbuf,y
+	cmp #0
+	beq romend
+	iny
+	bne romloop
+
+romerr:
+	sec
+	rts
+
+romend:
+	clc
+	rts
+.endproc

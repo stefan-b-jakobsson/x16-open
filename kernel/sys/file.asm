@@ -44,14 +44,13 @@
 
 ; *****************************************************************************
 ; Kernel file table
-.segment "K_LRAM"
-ft_driver:      .res FILE_COUNT
-ft_context:     .res FILE_COUNT
-ft_flags:       .res FILE_COUNT
-std_streams:    .res STD_COUNT
+.segment "KRAM_FILE"
+    ft_driver:      .res FILE_COUNT
+    ft_context:     .res FILE_COUNT
+    ft_flags:       .res FILE_COUNT
+    std_streams:    .res STD_COUNT
 
-.CODE
-
+.code
 ; *****************************************************************************
 ; Purpose...............: Initializes the kernel's file table and functions
 ; Input.................: None

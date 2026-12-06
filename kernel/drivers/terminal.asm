@@ -29,6 +29,7 @@
 .include "io.inc"
 .include "device.inc"
 .include "file.inc"
+.include "banks.inc"
 
 ; Exports
 .export terminal_dispatch
@@ -75,7 +76,7 @@ jmp_table:
     .word not_implemented           ; ID 20, close
     .word not_implemented           ; ID 22, ioctl
     .word on_irq                    ; ID 24, on_irq
-    .word not_implemented           ; ID 26, driver_string
+    .word driver_string             ; ID 26, driver_string
 .endproc
 
 ;*****************************************************************************
@@ -177,12 +178,14 @@ vera_wait_ready:
 ; Purpose...............: Reads a byte from the current line after RETURN
 ;                         has been pressed
 ; Input.................: None
-; Output................: A         
+; Output................: A         Byte value
 ; Preparatory routines..: None
 ; Errors................: None
 ; Registers affected....: A, X, Y, P
 ; Credits...............: New implementation, not based on previous work
 .proc read_byte
+    KVARS_START_TRASH_A_NZ
+
     ; If return_index > 0, a line is being returned
     lda return_index
     bne next_char
@@ -224,11 +227,14 @@ next_char:
     sta r0
     jsr write_byte
     lda #0
-    rts
+    bra exit
 
 :   ; Return char
     inc return_index
     lda VERA_DATA0
+
+exit:
+    KVARS_END
     rts
 .endproc
 
@@ -995,7 +1001,19 @@ width:  .byt  80,  80,  40,  40,  40,  20,  20,  22,  64,  64,  32,  32
 height: .byt  60,  30,  60,  30,  15,  30,  15,  23,  50,  25,  50,  25
 .endproc
 
-.segment "K_LRAM"
+.proc driver_string
+    lda #<name
+    sta r0
+    lda #>name
+    sta r1
+    stz r2
+    rts
+
+name:
+    .byt "terminal", 0
+.endproc
+
+.segment "KRAM_TERMINAL"
     screen_active_mode: .res 1
     screen_width: .res 1
     screen_height: .res 1

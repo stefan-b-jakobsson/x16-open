@@ -26,20 +26,24 @@
 
 .include "regs.inc"
 .include "device.inc"
+.include "file.inc"
 .include "io.inc"
 .include "banks.inc"
 .include "fat32.inc"
 .include "error.inc"
 
+; Exports
 .export sdcard_dispatch
 
-.import fat32_ptr, jsrfar
+; Imports
+.import fat32_ptr, jsrfar, fat32_dirent, fat32_errno
+.import fetch_string, kbuf
+.import fat32_shared_vars, fat32_shared_vars_len
 
 .code
 ; *****************************************************************************
 ; Purpose...............: SD card driver dispatch function
 ; Input.................: Y         Driver function ID
-;                         Further input as required by the driver function
 ; Output................: According to driver function documentation
 ; Preparatory routines..: None
 ; Errors................: C         Set on error
@@ -68,13 +72,24 @@ jmp_table:
     .word close                     ; ID 20, close
     .word not_implemented           ; ID 22, ioctl
     .word not_implemented           ; ID 24, on_irq
-    .word not_implemented           ; ID 26, driver_string
+    .word driver_string             ; ID 26, driver_string
 .endproc
 
+; *****************************************************************************
+; Purpose...............: Called by the Kernel when the device is registered
+; Input.................: None
+; Output................: A         Device driver flags
+; Preparatory routines..: None
+; Errors................: C         Set on error
+;                         A         Error code, according to driver function
+;                                   documentation
+; Preserved registers...: None
+; Credits...............: New implementation, not based on previous work
 .proc on_register
     lda #$80
     sta no_sdcard_active
     lda #DEVICE_READING | DEVICE_WRITING | DEVICE_APPENDING | DEVICE_SEEKING | DEVICE_BLOCKDEV
+    clc
     rts
 .endproc
 
@@ -84,18 +99,47 @@ jmp_table:
 ;                         r0-r1     Pointer to file name
 ;                         r2        Path bank
 ; Output................: Y         Context ID
+;                         A         File flags
 ; Preparatory routines..: None
 ; Errors................: C         Set on error
 ;                         A         Error code, according to driver function
 ;                                   documentation
 ; Preserved registers...: None
 ; Credits...............: New implementation, not based on previous work
+; TODO..................: Support file names in other banks
 .proc open
-    ; Save flags on stack
-    pha 
+    ; Backup flags on stack
+    pha
     
     FAT32_BANKING_START
 
+    ; Copy path to kbuf, if not otherwise visible to the fat32 lib
+    lda r1
+    cmp #$a0
+    bcc setname
+    cmp #$c0
+    bcs copypath
+    ldx r2
+    beq setname
+
+copypath:
+    ldx r0
+    ldy r1
+    lda r2
+    jsr fetch_string
+    lda #<kbuf
+    sta fat32_ptr
+    lda #>kbuf
+    sta fat32_ptr+1
+    bra alive
+
+setname:
+    lda r0
+    sta fat32_ptr
+    lda r1
+    sta fat32_ptr+1
+
+alive:
     ; Check alive
     jsr sdcard_check
 
@@ -112,13 +156,16 @@ jmp_table:
     .word fat32_set_context
     .byt BANK_FAT32
     bcc err
-    
-    ; Set file name
-    lda r0
-    sta fat32_ptr
-    lda r1
-    sta fat32_ptr+1
 
+checkifdir:
+    plx
+    pla
+    pha
+    phx
+    bit #FILE_IS_DIR
+    bne isdir
+
+isfile:
     ; Open file
     jsr jsrfar
     .word fat32_open
@@ -126,17 +173,35 @@ jmp_table:
     bcc err
 
     ply ; Get context ID from stack
+
+exit:
     FAT32_BANKING_END
     pla ; Get flags from stack
     clc
     rts
 
+isdir:
+    ; Open dir
+    jsr jsrfar
+    .word fat32_open_dir
+    .byt BANK_FAT32
+    bcc err
+
+    pla ; Get context ID from stack
+    ora #$80 ; Set bit 7 to mark as dir
+    tay
+    stz dirent_ptr
+    stz dirent_ptr+1
+    bra exit
+    
 err:
-    ply ; Restore stack
+    pla ; Restore stack
+    stz bank_save
     FAT32_BANKING_END
     pla ; Get flags from stack
     sec
     rts
+
 .endproc
 
 ; *****************************************************************************
@@ -152,6 +217,7 @@ err:
     FAT32_BANKING_START
 
     ; Save context on stack
+    and #<(~$80) ; Clear bit 7 (dir flag)
     pha
 
     ; Set context
@@ -194,6 +260,9 @@ err:
 .proc read_byte
     FAT32_BANKING_START
 
+    bmi isdir
+
+isfile:
     ; Set context
     jsr jsrfar
     .word fat32_set_context
@@ -219,7 +288,60 @@ exit2:
     sec
     rts
 
+isdir:
+    ldx dirent_ptr+1
+    bne dir_meta
+    ldx dirent_ptr
+    beq dir_fetch
+
+dir_name:
+    lda fat32_dirent,x
+    beq :+
+    inc dirent_ptr
+    bra exit
+:   stz dirent_ptr
+    inc dirent_ptr+1
+    bra exit
+
+dir_meta:
+    ldx dirent_ptr
+    lda fat32_dirent+$100,x
+    inc dirent_ptr
+    ldx dirent_ptr
+    cpx #15 ; metadata size
+    bcc exit
+    stz dirent_ptr
+    stz dirent_ptr+1
+    lda #0
+    bra exit
+
+dir_fetch:
+    and #<(~$80) ; Clear context bit 7 (dir flag)
+
+    ; Set context
+    jsr jsrfar
+    .word fat32_set_context
+    .byt BANK_FAT32
+    bcc err
+
+    ; Read 
+    jsr jsrfar
+    .word fat32_read_dirent
+    .byt BANK_FAT32
+    bcc dir_end
+    
+    stz dirent_ptr
+    stz dirent_ptr+1
+    ldx #0
+    bra dir_name
+
+dir_end:
+    lda fat32_errno
+    lda #EEOF
+    bra exit2
+
 err:
+    lda fat32_errno
     cpx #$ff
     beq eof
 
@@ -257,6 +379,17 @@ err:
 	bcs yes
 
 not_active:
+    ; Clear shared vars
+    ldx #<fat32_shared_vars_len
+:	stz fat32_shared_vars+$ff,x
+	dex
+	bne :-
+
+	ldx #0
+:	stz fat32_shared_vars,x
+	inx
+	bne :-
+    
 	; no SD card was there - maybe there is now, so
 	; try to init it
     jsr jsrfar
@@ -279,8 +412,33 @@ end:
 	rts
 .endproc
 
-.segment "K_LRAM"
+.proc driver_string
+    lda #<name
+    sta r0
+    lda #>name
+    sta r1
+    stz r2
+    rts
+
+name:
+    .byt "sdcard", 0
+.endproc
+
+fat32_errors:
+    .byt EOK            ; ERRNO_OK = 0
+    .byt EIO            ; ERRNO_READ = 1
+    .byt EIO            ; ERRNO_WRITE = 2
+    .byt EIO            ; ERRNO_ILLEGAL_FILENAME = 3
+    .byt EIO            ; ERRNO_FILE_EXISTS = 4
+    .byt ENOTFOUND      ; ERRNO_FILE_NOT_FOUND = 5
+    .byt EIO            ; ERRNO_FILE_READ_ONLY = 6
+    .byt EIO            ; ERRNO_DIR_NOT_EMPTY = 7
+    .byt EIO            ; ERRNO_NO_MEDIA = 8
+    .byt EIO            ; ERRNO_NO_FS = 9
+    .byt EIO            ; ERRNO_FS_INCONSISTENT = 10
+    .byt EIO            ; ERRNO_WRITE_PROTECT_ON = 11
+    .byt EIO            ; ERRNO_OUT_OF_RESOURCES = 12
+
+.segment "KRAM_SDCARD"
     no_sdcard_active: .res 1
-
-
-
+    dirent_ptr: .res 2

@@ -10,4 +10,5 @@ STDGAME                 = $84
 FILE_FOR_READING        = 1
 FILE_FOR_WRITING        = 2
 FILE_FOR_APPENDING      = 4
+FILE_IS_DIR             = 8
 FILE_IS_OPEN            = 128

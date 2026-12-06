@@ -11,14 +11,11 @@
 .export memory_decompress, memory_decompress_internal
 
 ;.segment "KVAR"
-.segment "K_LRAM"
-
-nibcount:
-	.res 1
-nibbles:
-	.res 1
-offslo:	.res 1
-offshi:	.res 1
+.segment "KRAM_LZSA"
+	nibcount:	.res 1
+	nibbles:	.res 1
+	offslo:		.res 1
+	offshi:		.res 1
 
 .segment "LZSA"
 

@@ -33,8 +33,8 @@
 .export sys_info
 
 ; Variables
-.segment "K_LRAM"
-jiffies: .res 3
+.segment "KRAM"
+    jiffies: .res 3
 
 .CODE
 ; *****************************************************************************
