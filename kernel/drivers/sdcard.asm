@@ -185,8 +185,12 @@ checkifdir:
     pla
     pha
     phx
+    tax
     bit #FILE_IS_DIR
     bne isdir
+    txa
+    bit #FILE_FOR_WRITING
+    bne createfile
 
 isfile:
     ; Open file
@@ -195,6 +199,7 @@ isfile:
     .byt BANK_FAT32
     bcc err
 
+getcontext:
     ply ; Get context ID from stack
 
 exit:
@@ -215,7 +220,14 @@ isdir:
     stz dirent_ptr
     stz dirent_ptr+1
     bra exit
-    
+
+createfile:
+    sec ; Overwrite if exists
+    jsr jsrfar
+    .word fat32_create
+    .byt BANK_FAT32
+    bcs getcontext
+
 err:
     pla ; Restore stack
     pla ; Get flags from stack
@@ -234,6 +246,14 @@ err:
 ; Preserved registers...: None
 ; Credits...............: New implementation, not based on previous work
 .proc read_byte
+    ; Store context ID on stack
+    pha
+    
+    ; Check alive
+    jsr sdcard_check
+
+    ; Check if directory
+    pla
     cmp #0
     bmi isdir
 
@@ -331,7 +351,32 @@ err:
 ; Preserved registers...: None 
 ; Credits...............: New implementation, not based on previous work
 .proc write_byte
+    ; Store context ID on stack
+    pha
+    
+    ; Check alive
+    jsr sdcard_check
+
+    ; Set context
+    pla
+    jsr jsrfar
+    .word fat32_set_context
+    .byt BANK_FAT32
+    bcc err
+
+    ; Write byte
+    lda r0
+    jsr jsrfar
+    .word fat32_write_byte
+    .byt BANK_FAT32
+    bcc err
+
+exit:
     clc
+    jmp driver_exit
+
+err:
+    sec
     jmp driver_exit
 .endproc
 
