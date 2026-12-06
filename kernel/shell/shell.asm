@@ -468,7 +468,7 @@ fn_ending:
     .byt ".exe"
 
 unknown_command:
-    .byt "Command not found", 0
+    .byt "Command not found", 13, 0
 .endproc
 
 .proc cmd_lsdev
