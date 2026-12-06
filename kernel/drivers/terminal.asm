@@ -54,6 +54,7 @@ VERA_SCREEN_ADDR = screen_addr
 ;                         A         Error code, according to driver function
 ;                                   documentation
 ; Preserved registers...: None
+; Banked RAM usave......: None
 ; Credits...............: New implementation, not based on previous work
 .proc terminal_dispatch
     ; Move Y to X
@@ -184,8 +185,6 @@ vera_wait_ready:
 ; Registers affected....: A, X, Y, P
 ; Credits...............: New implementation, not based on previous work
 .proc read_byte
-    KVARS_START_TRASH_A_NZ
-
     ; If return_index > 0, a line is being returned
     lda return_index
     bne next_char
@@ -234,7 +233,6 @@ next_char:
     lda VERA_DATA0
 
 exit:
-    KVARS_END
     rts
 .endproc
 

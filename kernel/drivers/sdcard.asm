@@ -50,8 +50,18 @@
 ;                         A         Error code, according to driver function
 ;                                   documentation
 ; Preserved registers...: None
+; Banked RAM usage......: This driver and the fat32 library use variables in 
+;                         RAM bank 0. The RAM bank is selected here with the
+;                         macro FAT32_BANKING_START. That macro must
+;                         not be called anywhere else, as it will overwrite
+;                         the restore value in variable "bank_save". When
+;                         leaving the driver always call the driver_exit
+;                         function, or otherwise ensure the FAT32_BANKING_END
+;                         macro is called exactly once.
 ; Credits...............: New implementation, not based on previous work
 .proc sdcard_dispatch
+    FAT32_BANKING_START
+
     ; Move Y to X
     phy
     plx
@@ -76,6 +86,21 @@ jmp_table:
 .endproc
 
 ; *****************************************************************************
+; Purpose...............: Exit driver, and safely end FAT32 banking
+; Input.................: None
+; Output................: None
+; Preparatory routines..: None
+; Errors................: None
+; Registers affected....: None
+; Credits...............: New implementation, not based on previous work
+.proc driver_exit
+    php ; Preserve P on stack
+    FAT32_BANKING_END
+    plp ; Restore P
+    rts
+.endproc
+
+; *****************************************************************************
 ; Purpose...............: Called by the Kernel when the device is registered
 ; Input.................: None
 ; Output................: A         Device driver flags
@@ -90,7 +115,7 @@ jmp_table:
     sta no_sdcard_active
     lda #DEVICE_READING | DEVICE_WRITING | DEVICE_APPENDING | DEVICE_SEEKING | DEVICE_BLOCKDEV
     clc
-    rts
+    jmp driver_exit
 .endproc
 
 ; *****************************************************************************
@@ -110,8 +135,6 @@ jmp_table:
 .proc open
     ; Backup flags on stack
     pha
-    
-    FAT32_BANKING_START
 
     ; Copy path to kbuf, if not otherwise visible to the fat32 lib
     lda r1
@@ -175,10 +198,9 @@ isfile:
     ply ; Get context ID from stack
 
 exit:
-    FAT32_BANKING_END
     pla ; Get flags from stack
     clc
-    rts
+    jmp driver_exit
 
 isdir:
     ; Open dir
@@ -196,70 +218,23 @@ isdir:
     
 err:
     pla ; Restore stack
-    stz bank_save
-    FAT32_BANKING_END
     pla ; Get flags from stack
     sec
-    rts
+    jmp driver_exit
 
-.endproc
-
-; *****************************************************************************
-; Purpose...............: Closes a file
-; Input.................: A         Context ID
-; Output................: None
-; Preparatory routines..: None
-; Errors................: C         Set on error
-;                         A         Error code
-; Preserved registers...: None
-; Credits...............: New implementation, not based on previous work
-.proc close
-    FAT32_BANKING_START
-
-    ; Save context on stack
-    and #<(~$80) ; Clear bit 7 (dir flag)
-    pha
-
-    ; Set context
-    jsr jsrfar
-    .word fat32_set_context
-    .byt BANK_FAT32
-    bcc err
-
-    ; Close file
-    jsr jsrfar
-    .word fat32_close
-    .byt BANK_FAT32
-
-    ; Free context
-    pla ; Get context from stack
-    jsr jsrfar
-    .word fat32_free_context
-    .byt BANK_FAT32
-
-    FAT32_BANKING_END
-    clc
-    rts
-
-err:
-    pla
-    FAT32_BANKING_END
-    sec
-    rts
 .endproc
 
 ; *****************************************************************************
 ; Purpose...............: Reads a byte
 ; Input.................: A         Context ID
 ; Output................: A         Byte value
-; Preparatory routines..: None
+; Preparatory routines..: open
 ; Errors................: C         Set on error
 ;                         A         Error code
 ; Preserved registers...: None
 ; Credits...............: New implementation, not based on previous work
 .proc read_byte
-    FAT32_BANKING_START
-
+    cmp #0
     bmi isdir
 
 isfile:
@@ -276,17 +251,15 @@ isfile:
     bcc err
 
 exit:
-    FAT32_BANKING_END
     clc
-    rts
+    jmp driver_exit
 
 eof:
     lda #EEOF
 
 exit2:
-    FAT32_BANKING_END
     sec
-    rts
+    jmp driver_exit
 
 isdir:
     ldx dirent_ptr+1
@@ -349,25 +322,105 @@ err:
     bra exit2
 .endproc
 
+; *****************************************************************************
+; Purpose...............: Writes a byte
+; Input.................: r0        Value
+; Output................: None
+; Preparatory routines..: open
+; Errors................: C         Set on error
+; Preserved registers...: None 
+; Credits...............: New implementation, not based on previous work
 .proc write_byte
     clc
-    rts
-.endproc
-
-.proc not_implemented
-    clc
-    rts
+    jmp driver_exit
 .endproc
 
 ; *****************************************************************************
-; Purpose...............: This function should be called before every
-;                         access to the SD card
+; Purpose...............: Closes a file
+; Input.................: A         Context ID
+; Output................: None
+; Preparatory routines..: None
+; Errors................: C         Set on error
+;                         A         Error code
+; Preserved registers...: None
+; Credits...............: New implementation, not based on previous work
+.proc close
+    ; Save context on stack
+    and #<(~$80) ; Clear bit 7 (dir flag)
+    pha
+
+    ; Set context
+    jsr jsrfar
+    .word fat32_set_context
+    .byt BANK_FAT32
+    bcc err
+
+    ; Close file
+    jsr jsrfar
+    .word fat32_close
+    .byt BANK_FAT32
+
+    ; Free context
+    pla ; Get context from stack
+    jsr jsrfar
+    .word fat32_free_context
+    .byt BANK_FAT32
+
+    clc
+    jmp driver_exit
+
+err:
+    pla
+    sec
+    jmp driver_exit
+.endproc
+
+; *****************************************************************************
+; Purpose...............: Returns a human readable string that identifies
+;                         the driver
+; Input.................: None
+; Output................: r0-r1     String pointer
+;                         r2        Memory bank
+; Preparatory routines..: None
+; Errors................: None
+; Preserved registers...: None
+; Credits...............: New implementation, not based on previous work
+.proc driver_string
+    lda #<name
+    sta r0
+    lda #>name
+    sta r1
+    stz r2
+    jmp driver_exit
+
+name:
+    .byt "sdcard", 0
+.endproc
+
+; *****************************************************************************
+; Purpose...............: End point for functions not yet implemented
+; Input.................: None
+; Output................: None
+; Preparatory routines..: open
+; Errors................: None
+; Preserved registers...: None 
+; Credits...............: New implementation, not based on previous work
+.proc not_implemented
+    clc
+    jmp driver_exit
+.endproc
+
+; *****************************************************************************
+; Purpose...............: Verifies that the SD card is initialized and still
+;                         alive. If not it attempts to initialize the
+;                         SD card.
 ; Input.................: None
 ; Output................: None
 ; Preparatory routines..: None
 ; Errors................: C         Set on error
 ; Preserved registers...: None
-; Credits...............: New implementation, not based on previous work
+; Credits...............: This implementation is mostly taken from the
+;                         x16-rom project, code released under BSD.
 .proc sdcard_check
     bit no_sdcard_active
 	bmi not_active
@@ -410,18 +463,6 @@ end:
     sta no_sdcard_active
     asl
 	rts
-.endproc
-
-.proc driver_string
-    lda #<name
-    sta r0
-    lda #>name
-    sta r1
-    stz r2
-    rts
-
-name:
-    .byt "sdcard", 0
 .endproc
 
 fat32_errors:

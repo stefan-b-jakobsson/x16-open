@@ -53,7 +53,7 @@ BANK_FAT32	 = $03
 .endmacro
 
 .macro KVARS_START_TRASH_X_NZ
-.import kvswitch_tmp1, kvswitch_tmp2
+	.import kvswitch_tmp1, kvswitch_tmp2
 	ldx ram_bank
 	phx
 	stz ram_bank

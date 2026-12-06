@@ -37,6 +37,7 @@
 .import i2c_read_byte
 .import memory_decompress_internal, fetch, fetvec
 .import keymap
+.import kvswitch_tmp1, kvswitch_tmp2
 
 ; Modifier keys
 MOD_SHIFT       = %00000001
@@ -49,13 +50,19 @@ MOD_CAPSLOCK    = %10000000
 
 ; *****************************************************************************
 ; Purpose...............: PS/2 keyboard driver dispatch function
-; Input.................: X = Driver function ID
+; Input.................: Y = Driver function ID
 ; Output................: None
 ; Preparatory routines..: None
 ; Errors................: None
 ; Preserved registers...: None
+; Banked RAM usage......: This driver uses RAM bank 0. It is selected
+;                         here using a macro. Ensure that the RAM bank is
+;                         restored on exit by calling the function driver_exit
+;                         or the macro KVARS_END exactly once.
 ; Credits...............: New implementation, not based on previous work
 .proc ps2kbd_dispatch
+    KVARS_START
+
     ; Move Y to X
     phy
     plx
@@ -77,6 +84,19 @@ jmp_table:
     .word not_implemented           ; ID 22, ioctl
     .word on_irq                    ; ID 24, on_irq
     .word driver_string             ; ID 26, driver_string
+.endproc
+
+; *****************************************************************************
+; Purpose...............: Exit driver, and safely end RAM bank usage
+; Input.................: None
+; Output................: None
+; Preparatory routines..: None
+; Errors................: None
+; Registers affected....: None
+; Credits...............: New implementation, not based on previous work
+.proc driver_exit
+    KVARS_END
+    rts
 .endproc
 
 ; *****************************************************************************
@@ -109,7 +129,7 @@ jmp_table:
     
     ; Exit
     clc
-    rts
+    jmp driver_exit
 .endproc
 
 ; *****************************************************************************
@@ -127,7 +147,7 @@ jmp_table:
     ldy #0 ; File context
     lda #%10001001 ; Flags: for reading + a file, not a directory + opened successfully
     clc
-    rts
+    jmp driver_exit
 .endproc
 
 ; *****************************************************************************
@@ -156,12 +176,12 @@ jmp_table:
 exit:
     stx buf_head
     clc
-    rts
+    jmp driver_exit
 
 empty:
     lda #0
     clc
-    rts
+    jmp driver_exit
 .endproc
 
 ; *****************************************************************************
@@ -173,10 +193,43 @@ empty:
 ; Preserved registers...: None
 ; Credits...............: New implementation, not based on previous work
 .proc on_irq
-    KVARS_START_TRASH_A_NZ
     jsr scan_keyboard
-    KVARS_END
-    rts
+    jmp driver_exit
+.endproc
+
+; *****************************************************************************
+; Purpose...............: Returns a human readable string that identifies
+;                         the driver
+; Input.................: None
+; Output................: r0-r1     String pointer
+;                         r2        Memory bank
+; Preparatory routines..: None
+; Errors................: None
+; Preserved registers...: None
+; Credits...............: New implementation, not based on previous work
+.proc driver_string
+    lda #<name
+    sta r0
+    lda #>name
+    sta r1
+    stz r2
+    jmp driver_exit
+
+name:
+    .byt "ps2kbd", 0
+.endproc
+
+; *****************************************************************************
+; Purpose...............: End point for functions not yet implemented
+; Input.................: None
+; Output................: None
+; Preparatory routines..: open
+; Errors................: None
+; Preserved registers...: None 
+; Credits...............: New implementation, not based on previous work
+.proc not_implemented
+    clc
+    jmp driver_exit
 .endproc
 
 ; *****************************************************************************
@@ -188,8 +241,6 @@ empty:
 ; Affected registers....: A, X, Y, P, r0, r1, r2, r3, r8, r9
 ; Credits...............: New implementation, not based on previous work
 .proc load_layout
-    KVARS_START
-
     ; Get layout start address
     ldy #14
     lda #r3
@@ -213,7 +264,6 @@ empty:
     sta r9
     jsr memory_decompress_internal
 
-    KVARS_END
     rts
 
 fetch_kbd:
@@ -239,7 +289,7 @@ fetch_kbd:
 ;                         keyboard ring buffer
 ; Input.................: None
 ; Output................: None
-; Preparatory routines..: Set RAM bank to 0
+; Preparatory routines..: None
 ; Errors................: None
 ; Preserved registers...: None
 ; Credits...............: New implementation, not based on previous work
@@ -455,23 +505,6 @@ put_char:
     plx ; Get new tail from stack
     stx buf_tail ; And store it
     rts
-.endproc
-
-.proc not_implemented
-    clc
-    rts
-.endproc
-
-.proc driver_string
-    lda #<name
-    sta r0
-    lda #>name
-    sta r1
-    stz r2
-    rts
-
-name:
-    .byt "ps2kbd", 0
 .endproc
 
 modifier_keynum:
