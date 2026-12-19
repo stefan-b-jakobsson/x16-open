@@ -29,7 +29,6 @@
 
 ; Exports
 .export get_ticks, set_ticks, tick
-.export get_errmsg, set_errmsg
 .export sys_info
 
 ; Variables
@@ -87,36 +86,6 @@
     inc jiffies+2
     
 exit:
-    rts
-.endproc
-
-; *****************************************************************************
-; Purpose...............: Get last error message
-; Input.................: None
-; Output................: A         Error number
-;                         r0-1      Error message address
-;                         r2        Error message bank
-; Preparatory routines..: None
-; Errors................: None
-; Registers affected....: A, r0-2
-; Credits...............: New implementation
-.proc get_errmsg
-    ; TODO: Not yet implemented
-    rts
-.endproc
-
-; *****************************************************************************
-; Purpose...............: Set error message
-; Input ................: A         Error number
-;                         r0-1      Error message address
-;                         r2        Error message bank
-; Output................: None
-; Preparatory routines..: None
-; Errors................: None
-; Registers affected....: None
-; Credits...............: New implementation
-.proc set_errmsg
-    ; TODO: Not yet implemented
     rts
 .endproc
 

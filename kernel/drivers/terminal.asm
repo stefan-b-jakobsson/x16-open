@@ -75,7 +75,7 @@ jmp_table:
     .word not_implemented           ; ID 16, seek
     .word not_implemented           ; ID 18, position
     .word not_implemented           ; ID 20, close
-    .word not_implemented           ; ID 22, ioctl
+    .word ioctl                     ; ID 22, ioctl
     .word on_irq                    ; ID 24, on_irq
     .word driver_string             ; ID 26, driver_string
 .endproc
@@ -154,6 +154,9 @@ vera_wait_ready:
     ; Cursor hidden
     stz cursor_state
 
+    ; Set edit mode (full screen editor)
+    stz editor_mode
+
     ; Exit function
     clc
     lda #DEVICE_READING | DEVICE_WRITING | DEVICE_ENABLE_IRQ
@@ -199,6 +202,8 @@ until_cr:
     jsr file_read_byte
     cmp #13
     beq return_char
+
+write:
     sta r0
     jsr write_byte
     bra until_cr
@@ -234,6 +239,10 @@ next_char:
 
 exit:
     rts
+
+lineeditor_disallowed:
+    .byt $02, $0a, $11, $13, $82, $91, 0
+lineeditor_disallowed_end:
 .endproc
 
 ; *****************************************************************************
@@ -791,48 +800,66 @@ loop2:
     ; Backup start row index on stack
     phy
     
-    ; Set VERA address port 0 to start of line 1
+    ; Set VERA address port 1 to start of line 0 with autoincrement +1
     lda VERA_CTRL
-    and #(~1) & $ff
+    ora #1
     sta VERA_CTRL
 
-    stz VERA_ADDR_L
     clc
+    stz VERA_ADDR_L
+    lda #>VERA_SCREEN_ADDR
+    sta VERA_ADDR_M
+    lda #^VERA_SCREEN_ADDR
+    adc #0
+    ora #$10
+    sta VERA_ADDR_H
+
+    ; Set VERA address port 0 to start of line 1 with autoincrement +1
+    dec VERA_CTRL
+    
+    clc
+    stz VERA_ADDR_L
     lda #>VERA_SCREEN_ADDR
     adc #1
     sta VERA_ADDR_M
     lda #^VERA_SCREEN_ADDR
     adc #0
+    ora #$10
     sta VERA_ADDR_H
 
+    ; Number of rows to scroll
+    ply
+    phy
+init:
+    ; Read screen width x 2 into X
     lda screen_width
     asl
     tax
 copy:
     lda VERA_DATA0
-    dec VERA_ADDR_M
-    sta VERA_DATA0
-    inc VERA_ADDR_M
-    inc VERA_ADDR_L
+    sta VERA_DATA1
     dex
     bne copy
-    
-    lda screen_width
-    asl
-    tax
+
+    dey
+    beq clear_row
+
+    inc VERA_CTRL
     stz VERA_ADDR_L
     inc VERA_ADDR_M
-    dey
-    bne copy
+
+    dec VERA_CTRL
+    stz VERA_ADDR_L
+    inc VERA_ADDR_M
+
+    bra init
 
 clear_row:
     clc
+    stz VERA_ADDR_L
     pla
     adc #>VERA_SCREEN_ADDR
     sta VERA_ADDR_M
-    lda #^VERA_SCREEN_ADDR + %00010000
-    adc #0
-    sta VERA_ADDR_H
     lda #32
     ldy color
     ldx screen_width
@@ -849,16 +876,36 @@ clear:
 ; Input..: Y    Row index where to start
 ; Output.: None
 .proc scroll_down
-    ; Calulcate address where to stop copying
+    ; Store first row on stack
+    phy
+
+    ; Calulcate number of rows to copy
     tya
+    inc
+    eor #$ff
+    inc
     clc
-    adc #>VERA_SCREEN_ADDR
+    adc screen_height
     tay
 
-    ; Set VERA address port 0
+    ; Set VERA address port 1 with autoincrement +1
     lda VERA_CTRL
-    and #(~1) & $ff
+    ora #1
     sta VERA_CTRL
+
+    stz VERA_ADDR_L
+    clc
+    lda screen_height
+    dec
+    adc #>VERA_SCREEN_ADDR
+    sta VERA_ADDR_M
+    lda #^VERA_SCREEN_ADDR
+    adc #0
+    ora #$10
+    sta VERA_ADDR_H
+
+    ; Set VERA address port 0 with autoincrement +1
+    dec VERA_CTRL
 
     stz VERA_ADDR_L
     clc
@@ -869,36 +916,38 @@ clear:
     sta VERA_ADDR_M
     lda #^VERA_SCREEN_ADDR
     adc #0
+    ora #$10
     sta VERA_ADDR_H
 
+init:
     lda screen_width
     asl
     tax
 copy:
     lda VERA_DATA0
-    inc VERA_ADDR_M
-    sta VERA_DATA0
-    dec VERA_ADDR_M
-    inc VERA_ADDR_L
+    sta VERA_DATA1
     dex
     bne copy
     
-    lda screen_width
-    asl
-    tax
+    dey
+    beq clear_row
+
+    inc VERA_CTRL
     stz VERA_ADDR_L
     dec VERA_ADDR_M
-
-    cpy VERA_ADDR_M
-    bcc copy
-    beq copy
+    
+    dec VERA_CTRL
+    stz VERA_ADDR_L
+    dec VERA_ADDR_M
+    
+    bra init
 
 clear_row:
-    tya
+    stz VERA_ADDR_L
+    clc
+    pla
+    adc #>VERA_SCREEN_ADDR
     sta VERA_ADDR_M
-    lda VERA_ADDR_H
-    ora #%00010000
-    sta VERA_ADDR_H
 
     lda #32
     ldy color
@@ -999,6 +1048,10 @@ width:  .byt  80,  80,  40,  40,  40,  20,  20,  22,  64,  64,  32,  32
 height: .byt  60,  30,  60,  30,  15,  30,  15,  23,  50,  25,  50,  25
 .endproc
 
+.proc ioctl
+  rts
+.endproc
+
 .proc driver_string
     lda #<name
     sta r0
@@ -1012,6 +1065,7 @@ name:
 .endproc
 
 .segment "KRAM_TERMINAL"
+    editor_mode: .res 1
     screen_active_mode: .res 1
     screen_width: .res 1
     screen_height: .res 1

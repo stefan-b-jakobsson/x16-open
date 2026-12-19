@@ -57,7 +57,5 @@ jmp stdin_read          ; $c033
 jmp stdout_write        ; $c036
 jmp get_ticks           ; $c039
 jmp set_ticks           ; $c03c
-jmp get_errmsg          ; $c03f
-jmp set_errmsg          ; $c042
-jmp sys_info            ; $c045
+jmp sys_info            ; $c03f
 

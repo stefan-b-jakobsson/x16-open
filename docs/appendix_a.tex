@@ -1,0 +1,119 @@
+\appendix
+
+\begin{chapterpage}{I/O Control Commands}
+    \begin{chapteritems}
+        \item List of Device Specific IOCTL Commands
+    \end{chapteritems}
+\end{chapterpage}
+
+\section{General}
+
+...
+
+\section{Terminal}
+
+Terminal drivers are identified as device type 0 and are expected to support the
+following ioctl commands:
+
+...
+
+\section{Storage Devices}
+
+Storage devices, such as the built-in SD card, are identified as device type 4. They
+are expected to support the following ioctl commands.
+
+\subsection{Change directory}
+
+Input arguments:
+\begin{itemize}
+    \item r0: 4 -- device type
+    \item r1: 0 -- command number
+    \item r2: any value, ignored by this command
+    \item r3-4: pointer to null terminated string -- file name
+    \item r5: file name bank
+    \item r6-9: any value, ignored by this command
+\end{itemize}
+
+Output: None
+
+\subsection{Copy file}
+
+Input arguments:
+\begin{itemize}
+    \item r0: 4 -- device type
+    \item r1: 1 -- command number
+    \item r2: any value, ignored by this command
+    \item r3-4: pointer to two null terminated strings following each other -- source file name and destination file name
+    \item r5: file name bank
+    \item r6-9: any value, ignored by this command
+\end{itemize}
+
+Output: None
+
+\subsection{Move file}
+
+Input arguments:
+\begin{itemize}
+    \item r0: 4 -- device type
+    \item r1: 2 -- command number
+    \item r2: any value, ignored by this command
+    \item r3-4: pointer to two null terminated strings following each other -- source file name and destination file name
+    \item r5: file name bank
+    \item r6-9: any value, ignored by this command
+\end{itemize}
+
+Output: None
+
+\subsection{Remove file}
+
+Input arguments:
+\begin{itemize}
+    \item r0: 4 -- device type
+    \item r1: 3 -- command number
+    \item r2: any value, ignored by this command
+    \item r3-4: pointer to null terminated strings -- file name
+    \item r5: file name bank
+    \item r6-9: any value, ignored by this command
+\end{itemize}
+
+Output: None
+
+\subsection{Make directory}
+
+Input arguments:
+\begin{itemize}
+    \item r0: 4 -- device type
+    \item r1: 4 -- command number
+    \item r2: any value, ignored by this command
+    \item r3-4: pointer to null terminated string -- file name
+    \item r5: file name bank
+    \item r6-9: any value, ignored by this command
+\end{itemize}
+
+Output: None
+
+\subsection{Remove directory}
+
+Input arguments:
+\begin{itemize}
+    \item r0: 4 -- device type
+    \item r1: 5 -- command number
+    \item r2: any value, ignored by this command
+    \item r3-4: pointer to null terminated string -- file name
+    \item r5: file name bank
+    \item r6-9: any value, ignored by this command
+\end{itemize}
+
+Output: None
+
+\subsection{Current Working Directory Output}
+
+Input arguments:
+\begin{itemize}
+    \item r0: 4 -- device type
+    \item r1: 6 -- command number
+    \item r2: any value, ignored by this command
+    \item r3-9: any value, ignored by this command
+\end{itemize}
+
+Output: Current working directory written to STDOUT

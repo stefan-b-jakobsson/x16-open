@@ -8,7 +8,6 @@
 .export fat32_dirent, fat32_size, fat32_errno, fat32_readonly, skip_mask, fat32_shared_vars, fat32_shared_vars_len
 
 .struct dirent               ; FILE             PARTITION
-    name          .res 256   ; file name        partition name (if FAT32, else empty)
     attributes    .byte      ; file attributes  partition type
     start         .dword     ; start cluster    start LBA
     size          .dword     ; size in bytes    size in sectors
@@ -18,6 +17,7 @@
     mtime_hours   .byte
     mtime_minutes .byte
     mtime_seconds .byte
+    name          .res 256   ; file name        partition name (if FAT32, else empty)
 .endstruct
 
 .segment "K_ZP"

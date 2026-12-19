@@ -95,15 +95,18 @@
   \AfterEndEnvironment{#1}{\par\@afterindentfalse\@afterheading}}
 \makeatother
 
-% Definitions: Table format
+% Definition: Bullet point
+\renewcommand\labelitemi{$\vcenter{\hbox{\tiny$\bullet$}}$}
+
+% Definition: Table format
 \DefTblrTemplate{firsthead, middlehead,lasthead}{default}{}
 
 \newcommand{\discardcol}[1]{}  % Define a command that ignores its argument
 
 % Definition: Code listing
 \lstset{
-    frame=single,                    % Add frame around code
-    framerule=0.5pt,
+    %frame=single,                    % Add frame around code
+    %framerule=0.5pt,
     framesep=5pt,                    % Padding between frame and code
     rulecolor=\color{black},
     breaklines=true,                 % Enable automatic line breaking

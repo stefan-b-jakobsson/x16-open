@@ -36,9 +36,25 @@
 .export sdcard_dispatch
 
 ; Imports
-.import fat32_ptr, jsrfar, fat32_dirent, fat32_errno
+.import jsrfar, fat32_dirent, fat32_errno
 .import fetch_string, kbuf
 .import fat32_shared_vars, fat32_shared_vars_len
+.import stderr_write, stdout_write
+.importzp zp_temp
+.importzp fat32_ptr, fat32_ptr2
+
+.struct dirent               ; FILE             PARTITION
+    attributes    .byte      ; file attributes  partition type
+    start         .dword     ; start cluster    start LBA
+    size          .dword     ; size in bytes    size in sectors
+    mtime_year    .byte
+    mtime_month   .byte
+    mtime_day     .byte
+    mtime_hours   .byte
+    mtime_minutes .byte
+    mtime_seconds .byte
+    name          .res 256   ; file name        partition name (if FAT32, else empty)
+.endstruct
 
 .code
 ; *****************************************************************************
@@ -80,7 +96,7 @@ jmp_table:
     .word not_implemented           ; ID 16, seek
     .word not_implemented           ; ID 18, position
     .word close                     ; ID 20, close
-    .word not_implemented           ; ID 22, ioctl
+    .word ioctl                     ; ID 22, ioctl
     .word not_implemented           ; ID 24, on_irq
     .word driver_string             ; ID 26, driver_string
 .endproc
@@ -133,62 +149,30 @@ jmp_table:
 ; Credits...............: New implementation, not based on previous work
 ; TODO..................: Support file names in other banks
 .proc open
-    ; Backup flags on stack
+    ; Backup flags argument on stack
     pha
 
-    ; Copy path to kbuf, if not otherwise visible to the fat32 lib
-    lda r1
-    cmp #$a0
-    bcc setname
-    cmp #$c0
-    bcs copypath
-    ldx r2
-    beq setname
-
-copypath:
-    ldx r0
-    ldy r1
-    lda r2
-    jsr fetch_string
-    lda #<kbuf
-    sta fat32_ptr
-    lda #>kbuf
-    sta fat32_ptr+1
-    bra alive
-
-setname:
-    lda r0
-    sta fat32_ptr
-    lda r1
-    sta fat32_ptr+1
+    ; Set file och dir path
+    jsr set_path
 
 alive:
     ; Check alive
     jsr sdcard_check
 
     ; Allocate context
-    lda #0
-    jsr jsrfar
-    .word fat32_alloc_context
-    .byt BANK_FAT32
-    pha ; Save context ID on stack
-    bcc err
-
-    ; Set context
-    jsr jsrfar
-    .word fat32_set_context
-    .byt BANK_FAT32
+    jsr new_context
     bcc err
 
 checkifdir:
-    plx
+    ; Get flags from stack, and put them back
     pla
     pha
-    phx
-    tax
+
+    ; Check if directory
     bit #FILE_IS_DIR
     bne isdir
-    txa
+
+    ; Check if new file
     bit #FILE_FOR_WRITING
     bne createfile
 
@@ -199,8 +183,9 @@ isfile:
     .byt BANK_FAT32
     bcc err
 
-getcontext:
-    ply ; Get context ID from stack
+cur_context:
+    jsr get_context
+    tay
 
 exit:
     pla ; Get flags from stack
@@ -208,17 +193,26 @@ exit:
     jmp driver_exit
 
 isdir:
-    ; Open dir
+    lda (r0)
+    bne :+
+    stz fat32_ptr
+    stz fat32_ptr+1
+
+:   ; Open dir
     jsr jsrfar
     .word fat32_open_dir
     .byt BANK_FAT32
     bcc err
 
-    pla ; Get context ID from stack
+    ; Get current context, and set bit 7
+    jsr get_context
     ora #$80 ; Set bit 7 to mark as dir
     tay
+
+    ; Clear dir entry pointer
     stz dirent_ptr
     stz dirent_ptr+1
+
     bra exit
 
 createfile:
@@ -226,14 +220,13 @@ createfile:
     jsr jsrfar
     .word fat32_create
     .byt BANK_FAT32
-    bcs getcontext
+    bcs cur_context
 
 err:
     pla ; Restore stack
-    pla ; Get flags from stack
+    jsr err_msg
     sec
     jmp driver_exit
-
 .endproc
 
 ; *****************************************************************************
@@ -248,20 +241,18 @@ err:
 .proc read_byte
     ; Store context ID on stack
     pha
-    
+
     ; Check alive
     jsr sdcard_check
 
-    ; Check if directory
+    ; Check if dir
     pla
     cmp #0
     bmi isdir
-
+    
 isfile:
     ; Set context
-    jsr jsrfar
-    .word fat32_set_context
-    .byt BANK_FAT32
+    jsr set_context
     bcc err
 
     ; Read byte
@@ -283,50 +274,44 @@ exit2:
 
 isdir:
     ldx dirent_ptr+1
-    bne dir_meta
+    bne dir_name
     ldx dirent_ptr
     beq dir_fetch
 
-dir_name:
+dir_meta:
     lda fat32_dirent,x
+    inc dirent_ptr
+    ldx dirent_ptr
+    cpx #dirent::name ; end of metadata
+    bcc exit
+    stz dirent_ptr
+    inc dirent_ptr+1
+    bra exit
+
+dir_name:
+    ldx dirent_ptr
+    lda fat32_dirent+dirent::name,x
     beq :+
     inc dirent_ptr
     bra exit
 :   stz dirent_ptr
-    inc dirent_ptr+1
-    bra exit
-
-dir_meta:
-    ldx dirent_ptr
-    lda fat32_dirent+$100,x
-    inc dirent_ptr
-    ldx dirent_ptr
-    cpx #15 ; metadata size
-    bcc exit
-    stz dirent_ptr
     stz dirent_ptr+1
-    lda #0
     bra exit
 
 dir_fetch:
-    and #<(~$80) ; Clear context bit 7 (dir flag)
-
     ; Set context
-    jsr jsrfar
-    .word fat32_set_context
-    .byt BANK_FAT32
+    and #<(~$80) ; Clear context bit 7 (dir flag)
+    jsr set_context
     bcc err
 
-    ; Read 
+    ; Read
     jsr jsrfar
     .word fat32_read_dirent
     .byt BANK_FAT32
     bcc dir_end
     
-    stz dirent_ptr
-    stz dirent_ptr+1
     ldx #0
-    bra dir_name
+    bra dir_meta
 
 dir_end:
     lda fat32_errno
@@ -338,6 +323,7 @@ err:
     cpx #$ff
     beq eof
 
+    jsr err_msg
     lda #EIO
     bra exit2
 .endproc
@@ -359,9 +345,7 @@ err:
 
     ; Set context
     pla
-    jsr jsrfar
-    .word fat32_set_context
-    .byt BANK_FAT32
+    jsr set_context
     bcc err
 
     ; Write byte
@@ -376,7 +360,9 @@ exit:
     jmp driver_exit
 
 err:
+    jsr err_msg
     sec
+    lda #EIO
     jmp driver_exit
 .endproc
 
@@ -392,12 +378,9 @@ err:
 .proc close
     ; Save context on stack
     and #<(~$80) ; Clear bit 7 (dir flag)
-    pha
 
     ; Set context
-    jsr jsrfar
-    .word fat32_set_context
-    .byt BANK_FAT32
+    jsr set_context
     bcc err
 
     ; Close file
@@ -406,18 +389,279 @@ err:
     .byt BANK_FAT32
 
     ; Free context
-    pla ; Get context from stack
-    jsr jsrfar
-    .word fat32_free_context
-    .byt BANK_FAT32
+    jsr free_context
 
     clc
     jmp driver_exit
 
 err:
+    jsr err_msg
+    sec
+    lda #EIO
+    jmp driver_exit
+.endproc
+
+; *****************************************************************************
+; Purpose...............: Device specific I/O control commmands
+; Input.................: A         Context ID
+;                         r0        Device type
+;                         r1        Command
+;                         r2        Input length
+;                         r3-4      Input data or buffer pointer
+;                         r5        Input buffer bank
+;                         r6-7      Output buffer pointer
+;                         r8        Output buffer bank
+;                         r9        Output buffer max len        
+; Output................: A         Output len
+; Preparatory routines..: None
+; Errors................: C         Set on error
+;                         A         Error code, according to driver function
+;                                   documentation
+; Preserved registers...: None
+; Credits...............: New implementation, not based on previous work
+.proc ioctl
+    ; Assert device type
+    lda r0
+    cmp #DEVICETYPE_DISK
+    bne exit
+
+    ; Select command
+    lda r1
+    asl
+    tax
+    cpx #jmptbl_end-jmptbl
+    bcs exit
+    jmp (jmptbl,x)
+
+jmptbl:
+    .word ioctl_cd      ; 0
+    .word ioctl_cp      ; 1
+    .word ioctl_mv      ; 2
+    .word ioctl_rm      ; 3
+    .word ioctl_mkdir   ; 4
+    .word ioctl_rmdir   ; 5
+    .word ioctl_cwd     ; 6
+jmptbl_end:
+
+exit:
+    lda #0
+    clc
+    jmp driver_exit
+
+path_setup:
+    lda r0
+    pha
+    lda r1
+    pha
+    lda r2
+    pha
+    lda r3
+    sta r0
+    lda r4
+    sta r1
+    lda r5
+    sta r2
+    jsr set_path
     pla
+    sta r2
+    pla
+    sta r1
+    pla
+    sta r0
+    rts
+
+err:
+    jsr err_msg
+    jsr free_context
     sec
     jmp driver_exit
+.endproc
+
+.proc ioctl_cd
+    ; Prepare
+    jsr sdcard_check
+    jsr ioctl::path_setup
+    jsr new_context
+    bcs :+
+    jmp ioctl::err
+
+    ; Call chdir
+:   jsr jsrfar
+    .word fat32_chdir
+    .byt BANK_FAT32
+    bcs :+
+    jmp ioctl::err
+
+    ; Exit
+:   jsr free_context
+    jmp ioctl::exit
+.endproc
+
+.proc ioctl_cp
+    jmp ioctl::exit
+.endproc
+
+.proc ioctl_mv
+    ; Prepare
+    jsr sdcard_check
+    jsr ioctl::path_setup
+
+    ldy #0
+:   lda (fat32_ptr),y
+    beq :+
+    iny
+    bra :-
+:   clc
+    iny
+    tya
+    adc fat32_ptr
+    sta fat32_ptr2
+    lda fat32_ptr+1
+    adc #0
+    sta fat32_ptr2+1
+
+    jsr new_context
+    bcs :+
+    jmp ioctl::err
+
+    ; Call rename
+:   jsr jsrfar
+    .word fat32_rename
+    .byt BANK_FAT32
+    bcs :+
+    jmp ioctl::err
+
+    ; Exit
+:   jsr free_context
+    jmp ioctl::exit
+.endproc
+
+.proc ioctl_rm
+    ; Prepare
+    jsr sdcard_check
+    jsr ioctl::path_setup
+    jsr new_context
+    bcs :+
+    jmp ioctl::err
+
+    ; Call delete
+:   jsr jsrfar
+    .word fat32_delete
+    .byt BANK_FAT32
+    bcs :+
+    jmp ioctl::err
+
+    ; Exit
+:   jsr free_context
+    jmp ioctl::exit
+.endproc
+
+.proc ioctl_mkdir
+    ; Prepare
+    jsr sdcard_check
+    jsr ioctl::path_setup
+    jsr new_context
+    bcs :+
+    jmp ioctl::err
+
+    ; Call mkdir
+:   jsr jsrfar
+    .word fat32_mkdir
+    .byt BANK_FAT32
+    bcs :+
+    jmp ioctl::err
+
+    ; Exit
+:   jsr free_context
+    jmp ioctl::exit
+.endproc
+
+.proc ioctl_rmdir
+    ; Prepare
+    jsr sdcard_check
+    jsr ioctl::path_setup
+    jsr new_context
+    bcs :+
+    jmp ioctl::err
+
+    ; Call rmdir
+:   jsr jsrfar
+    .word fat32_rmdir
+    .byt BANK_FAT32
+    bcs :+
+    jmp ioctl::err
+
+    ; Exit
+:   jsr free_context
+    jmp ioctl::exit
+.endproc
+
+.proc ioctl_cwd
+    ; Reset tree
+    jsr jsrfar
+    .word fat32_open_tree
+    .byt BANK_FAT32
+    bcs :+
+    jmp ioctl::err
+
+:   stz zp_temp ; Path depth counter
+depth:
+    inc zp_temp
+
+    jsr jsrfar
+    .word fat32_walk_tree
+    .byt BANK_FAT32
+    bcs :+
+    jmp ioctl::err
+
+:   lda fat32_dirent+dirent::name
+    cmp #'/'
+    bne depth
+
+    dec zp_temp
+    beq rootdir
+start_walking:
+    jsr jsrfar
+    .word fat32_open_tree
+    .byt BANK_FAT32
+    bcs :+
+    jmp ioctl::err
+
+:   ldy #1
+walk:
+    phy
+    jsr jsrfar
+    .word fat32_walk_tree
+    .byt BANK_FAT32
+    ply
+    bcs :+
+    jmp ioctl::err
+
+:   cpy zp_temp
+    beq print
+    iny
+    bra walk
+
+print:
+    lda #'/'
+    jsr stdout_write
+    ldy #0
+:   lda fat32_dirent+dirent::name,y
+    beq :+
+    jsr stdout_write
+    iny
+    bra :-
+
+:   dec zp_temp
+    bne start_walking
+
+exit:
+    jmp ioctl::exit
+
+rootdir:
+    lda #'/'
+    jsr stdout_write
+    jmp ioctl::exit
 .endproc
 
 ; *****************************************************************************
@@ -510,20 +754,119 @@ end:
 	rts
 .endproc
 
-fat32_errors:
-    .byt EOK            ; ERRNO_OK = 0
-    .byt EIO            ; ERRNO_READ = 1
-    .byt EIO            ; ERRNO_WRITE = 2
-    .byt EIO            ; ERRNO_ILLEGAL_FILENAME = 3
-    .byt EIO            ; ERRNO_FILE_EXISTS = 4
-    .byt ENOTFOUND      ; ERRNO_FILE_NOT_FOUND = 5
-    .byt EIO            ; ERRNO_FILE_READ_ONLY = 6
-    .byt EIO            ; ERRNO_DIR_NOT_EMPTY = 7
-    .byt EIO            ; ERRNO_NO_MEDIA = 8
-    .byt EIO            ; ERRNO_NO_FS = 9
-    .byt EIO            ; ERRNO_FS_INCONSISTENT = 10
-    .byt EIO            ; ERRNO_WRITE_PROTECT_ON = 11
-    .byt EIO            ; ERRNO_OUT_OF_RESOURCES = 12
+.proc set_path
+   ; Copy path to kbuf, if not otherwise visible to the fat32 lib
+    lda r1
+    cmp #$a0
+    bcc setname
+    cmp #$c0
+    bcs copypath
+    ldx r2
+    beq setname
+
+copypath:
+    ldx r0
+    ldy r1
+    lda r2
+    jsr fetch_string
+    lda #<kbuf
+    sta fat32_ptr
+    lda #>kbuf
+    sta fat32_ptr+1
+    bra exit
+
+setname:
+    lda r0
+    sta fat32_ptr
+    lda r1
+    sta fat32_ptr+1
+exit:
+    rts
+.endproc
+
+.proc new_context
+    lda #0
+    jsr jsrfar
+    .word fat32_alloc_context
+    .byt BANK_FAT32
+    bcc exit
+
+    ; Set context
+    jsr jsrfar
+    .word fat32_set_context
+    .byt BANK_FAT32
+
+exit:
+    rts
+.endproc
+
+.proc set_context
+    jsr jsrfar
+    .word fat32_set_context
+    .byt BANK_FAT32
+    rts
+.endproc
+
+.proc get_context
+    jsr jsrfar
+    .word fat32_get_context
+    .byt BANK_FAT32
+    rts
+.endproc
+
+.proc free_context
+    jsr jsrfar
+    .word fat32_get_context
+    .byt BANK_FAT32
+
+    jsr jsrfar
+    .word fat32_free_context
+    .byt BANK_FAT32
+
+    rts
+.endproc
+
+.proc err_msg
+    ldx fat32_errno
+    dex
+    ldy tbl,x
+    beq exit
+loop:
+    lda err01,y
+    beq exit
+    jsr stderr_write
+    iny
+    bra loop
+exit:
+    rts
+
+tbl:
+    .byt err01-err01
+    .byt err02-err01
+    .byt err03-err01
+    .byt err04-err01
+    .byt err05-err01
+    .byt err06-err01
+    .byt err07-err01
+    .byt err08-err01
+    .byt err09-err01
+    .byt err10-err01
+    .byt err11-err01
+    .byt err12-err01
+
+    err01:  .byt "Read error", 13, 0
+    err02:  .byt "Write error", 13, 0
+    err03:  .byt "Invalid filename", 13, 0
+    err04:  .byt "File exists", 13, 0
+    err05:  .byt "Path not found",13,0
+    err06:  .byt "File read only", 13,0
+    err07:  .byt "Directory not empty",13,0
+    err08:  .byt "No media", 13, 0
+    err09:  .byt "No file system", 13,0
+    err10:  .byt "File system inconsistent",13,0
+    err11:  .byt "Write protect on", 13, 0
+    err12:  .byt "Out of resources", 13, 0
+.endproc
 
 .segment "KRAM_SDCARD"
     no_sdcard_active: .res 1

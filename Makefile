@@ -24,6 +24,7 @@ KERNEL_SOURCES = \
 	kernel/drivers/terminal.asm \
 	kernel/shell/shell.asm \
 	kernel/sys/device.asm \
+	kernel/sys/errors.asm \
 	kernel/sys/irq.asm \
 	kernel/sys/mem.asm \
 	kernel/sys/misc.asm \

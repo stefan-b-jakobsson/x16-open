@@ -1,67 +1,127 @@
-\begin{chapterpage}{Device Drivers}
+\begin{chapterpage}{The Kernel}
     \begin{chapteritems}
-        \item Introduction
-        \item Driver API
+        \item Kernel API
+        \item Device Table
+        \item File Table 
     \end{chapteritems}
 \end{chapterpage}
 
 \section{Introduction}
 
-X16 Open is based on loadable device drivers that do most of the work in
-the system.
+Most of the work in the system is done by device drivers. The Kernel is
+just a thin layer that provides a common interface to the drivers.
 
-Device drivers needed to get the system up and running are embedded into
-the kernel ROM bank, and are automatically registered and initialized when
-the system is reset.
+The core device drivers required to start the system are embedded into the Kernel ROM bank (bank 0).
+Other device drivers, including alternatives to the core drivers, can be stored
+in ROM banks 1-255 or even be loaded into RAM at runtime.
 
-All drivers can be replaced at runtime, making it possible to
-customize the system.
+You are free to decide what device drivers are used for different tasks. If you, for example, want 
+a USB keyboard instead of the default PS/2 keyboard, it is possible to load and use a custom USB 
+keyboard device driver instead of the default PS/2 keyboard driver.
+
+The Kernel is inspired by Unix, where almost everything is a file. The device driver interface is, 
+consequently, based on functions such as open, read, write, and close.
 
 
-\section{Device Driver Dispatch Function}
+\section{API Functions}
 
-All device drivers are required to implement a dispatch function that is placed at the
-start of the driver's place in memory.
+The Kernel's internal code and data structures are subject to change. 
+Only the functions listed in this section are part of the stable interface.
 
-The dispatch function takes a "sub-function" number in the X register. Most sub-functions
-need more arguments that are passed in the A, Y, and r0-13 registers as 
-described below.
-
-The following sub-functions must be supported:
-
-\begin{longtblr}{colspec = {X[1,l] X[2,l] X[4,l]},
+\begin{longtblr}{colspec = {X[5,l] X[3,l] X[8,l] },
 width = \linewidth,
 rowhead = 1,
 rowfoot = 0}
-\# & Name    & Description \\
+Name & Address & Description \\
 \hline
-0   & on\_register      & Called when the device driver is registered \\
-2   & on\_unregister    & Called when the device driver is unregistered \\
-4   & open              & Opens a file \\
-6   & read\_byte        & Reads one byte from a file \\
-8  & read\_block       & Reads one block of bytes from a file \\
-10  & write\_byte       & Writes one byte to a file \\
-12  & write\_block      & Writes a block of bytes to a file \\
-14  & seek              & Moves the file pointer \\
-16  & position          & Returns the file pointer \\
-18  & close             & Closes a file \\
-20  & ioctl             & Driver control command \\
-22  & on\_irq           & Called on every IRQ \\
-24  & driver\_string    & Returns driver name and version \\
+reset               & \$c003    & System reset \\
+alloc               & \$c006    & Allocates one RAM bank (8 kB) \\
+free                & \$c009    & Frees one RAM bank \\          
+device\_register    & \$c00c    & Registers a new device driver \\
+device\_unregister  & \$c00f    & Unregisters a device \\          
+file\_open          & \$c012    & Opens a file \\
+file\_read\_byte    & \$c015    & Reads one byte from a file \\
+file\_read\_block   & \$c018    & Reads a block of bytes from a file \\
+file\_write\_byte   & \$c01b    & Writes one byte to a file \\
+file\_write\_block  & \$c01e    & Writes a block of bytes to a file \\
+file\_seek          & \$c021    & Seeks a position in a file \\
+file\_position      & \$c024    & Returns current position in a file \\
+file\_close         & \$c027    & Closes a file \\
+file\_ioctl         & \$c02a    & Driver-specific control commands \\
+std\_set            & \$c02d    & Set standard stream \\
+std\_get            & \$c030    & Get standard stream \\
+stdin\_read         & \$c033    & Reads one byte from STDIN \\     
+stdout\_write       & \$c036    & Writes one byte to STDOUT \\
+get\_ticks          & \$c039    & Returns the jiffy clock \\              
+set\_ticks          & \$c03c    & Sets the jiffy clock \\
+sys\_info           & \$c03f    & Get system info \\
 \end{longtblr}
 
 
-\section{Function: on\_register}
+\section{Passing and Returning Values}
 
-\textbf{Driver function \#:} 0 \\
-\textbf{Input:} None \\
-\textbf{Output:} A = Flags \\
-\textbf{Errors:} EIO
+Values are passed to the Kernel functions and returned through 
+the A, X, Y registers, and 32 zero page registers 
+named r0-31 (address \$02-\$21).
 
-This function is called by the kernel when registering a device driver. It can,
-for instance, be used to initialize the driver.
+Multi-byte values are passed or returned least significant byte
+first (little-endian).
 
-The device driver flags (bits 0-5) are returned in the A register. The possible flags are:
+
+\section{Error Handling}
+
+All Kernel functions must indicate an error
+condition by setting the carry flag on return.
+
+An error code is always returned in the A register. The A register
+can return other values if no error occurred.
+
+A plain text error message can be written to STDERR.
+
+List of error codes:
+
+\begin{longtblr}{colspec = {X[1,l] X[3,l] X[5,l] },
+width = \linewidth,
+rowhead = 1,
+rowfoot = 0}
+Code & Name & Description \\
+\hline
+0     & EOK                 & No error                                \\
+1     & ENOMEM              & Out of memory                           \\
+2     & EMEMINUSE           & Requested memory already in use         \\
+3     & ENODEVSPC           & Too many devices                        \\
+4     & ENODEV              & Device does not exist                   \\
+5     & EDEVBUSY            & Device is in use                        \\
+6     & ENOFILESPC          & Too many files                          \\
+7     & ENOTFOUND           & File not found                          \\
+8     & ENOTFILE            & Path is not a file                      \\
+9     & ENOTDIR             & Path is not a directory                 \\
+10    & ENOTOPEN            & File not open                           \\
+11    & EFILEOPEN           & File is open                            \\
+12    & EINVAL              & Invalid argument or operation           \\
+13    & EIO                 & Generic driver failure                  \\
+14    & EEOF                & End of file                             \\
+255   & ECUSTOM             & Custom error message                    \\
+\end{longtblr}
+
+
+\section{Device Table}
+
+The Kernel uses a device table to keep track of active device drivers. The device table has room for 16 drivers, 
+and contains the following fields:
+
+\begin{longtblr}{colspec = {X[3,l] X[2,l] X[11,l] },
+width = \linewidth,
+rowhead = 1,
+rowfoot = 0}
+Field & Bit size & Description \\
+\hline
+addr        & 16 & Device driver address \\
+bank        & 8 & Device driver bank \\
+flags       & 8 & See list of flags below \\
+\end{longtblr}
+
+The flags stored in the device table are:
 
 \begin{itemize}
     \item Bit 0: Set if reading is supported.
@@ -69,190 +129,343 @@ The device driver flags (bits 0-5) are returned in the A register. The possible 
     \item Bit 2: Set if appending is supported.
     \item Bit 3: Set if seeking is supported.
     \item Bit 4: Set if a block device, unset if a char device.
-    \item Bits 5-6: Reserved, set by the kernel, not the driver.
-    \item Bit 7: Set if kernel must call the driver's on\_irq function on every IRQ.
+    \item Bits 5-6: Driver location, where 00 = Not present, 01 = ROM bank 0 or low RAM,
+    10 = ROM bank 1-255, 11 = RAM bank 0-255.
+    \item Bit 7: Set if Kernel is requested to call the driver's on\_irq function on every IRQ.
 \end{itemize}
 
-EIO is a driver-specific error.
+A device driver is added to the device table when you call the device\_register function. The
+device driver is removed when you call device\_unregister. It is not recommended or
+safe to manipulate the device table directly.
 
 
-\section{Driver Function: on\_unregister}
+\section{File Table}
 
-\textbf{Driver function \#:} 2 \\
-\textbf{Input:} None \\
-\textbf{Output:} None  \\
-\textbf{Errors:} EIO
+The Kernel has a file table to keep track of all opened files. There is room for 16 files in
+the file table. The table holds the following information:
 
-This function is called by the kernel when unregistering a device driver. It can,
-for instance, be used to clean up and free driver resources.
+\begin{longtblr}{colspec = {X[3,l] X[2,l] X[10,l] },
+width = \linewidth,
+rowhead = 1,
+rowfoot = 0}
+Field & Values & Description \\
+\hline
+driver\_id  & 0-15 & Driver's index in device table \\
+context\_id & 0-255 & The context ID is used internally by drivers to keep track of multiple open files \\
+flags       & 0-255 & See list of flags below \\
+\end{longtblr}
 
-EIO is a driver-specific error.
-
-
-\section{Function: open}
-
-\textbf{Function \#:} 4 \\
-\textbf{Input:} A = Flags, r0-1 = Path address, r2 = Path bank \\
-\textbf{Output:} Y = Context ID, A = Flags \\
-\textbf{Errors:} ENOTFOUND, ENOTFILE, EINVAL, EIO
-
-Opens a file or directory at the specified path.
-
-You must select exactly one of the following flags with
-the A register:
+The flags in the file table are:
 
 \begin{itemize}
-    \item Bit 0: Set if open for reading
-    \item Bit 1: Set if open for writing
-    \item Bit 2: Set if open for appending
-\end{itemize}
-
-The driver's internal context ID is returned in the Y register if the call is successful. 
-
-The A register holds the following flags:
-
-\begin{itemize}
-    \item Bits 0-2: Input preserved.
+    \item Bit 0: Set if opened for reading.
+    \item Bit 1: Set if opened for writing.
+    \item Bit 2: Set if opened for appending.
     \item Bit 3: Set if a file, unset if a directory.
-    \item Bit 7: Set if opened successfully.
+    \item Bits 4-6: Reserved.
+    \item Bit 7: Set if file is open.
 \end{itemize}
 
-ENOTFOUND is returned if the file is not found.
-
-ENOTFILE is returned if attempting to write or append
-to a directory.
-
-EINVAL is returned if the operation requested by the input flags is 
-not supported by the device, or if not exactly one of the flags was set.
-
-EIO is a driver-specific error.
+A file is added to the file table when you call the file\_open function, and it is removed when
+you call the file\_close function. It is not recommended or safe to manipulate the file table directly.
 
 
-\section{Function: read\_byte}
+\section{Standard Streams}
 
-\textbf{Function \#:} 6 \\
-\textbf{Input:} A = Context ID \\
-\textbf{Output:} A = Byte value \\
-\textbf{Errors:} ENOTOPEN, EEOF, EIO
+The Kernel has four standard streams that may be connected to open files using the std\_set function:
 
-Reads one byte from a file.
+\begin{itemize}
+    \item STDIN (handle \$80)
+    \item STDOUT (handle \$81)
+    \item STDERR (handle \$82)
+    \item STDKEYBOARD (handle \$83)
+    \item STDMOUSE (handle \$84)
+    \item STDGAME (handle \$85)
+\end{itemize}
 
-The context ID is used internally by the device driver to keep
-track of multiple open files.
+The standard streams may be used as input to Kernel functions instead of a handle for an open file.
+The API specification details which Kernel functions work with standard streams.
 
-ENOTOPEN is returned if the context ID is not active.
-
-EEOF is returned if no value can be returned, as the file
-pointer is at the end of the file. EEOF is not returned when
-successfully reading the final byte; it is returned on
-the following read attempt.
-
-EIO is a driver-specific error.
+The file currently connected to a standard stream can be retrieved with the std\_get function.
 
 
-\section{Function: read\_block}
+\section{API Function Specifications}
 
-\textbf{Function \#:} 8 \\
-\textbf{Input:} A = Context ID, r0-1 = Requested number of bytes, r2-3 = Buffer address, r4 = Buffer bank \\
-\textbf{Output:} r5-6 = Number of bytes read \\
-\textbf{Errors:} ENOTOPEN, EEOF, EIO
+\subsection{Function: reset}
 
-Reads one block of bytes from a file. The requested size of the block is set in r0-1.
-The block is stored at the memory address and bank set in r2-4.
-
-The size of a block is driver-specific. It is not guaranteed that you receive the requested 
-number of bytes. The number of bytes actually read is returned in r5-6.
-
-The context ID is used internally by the device driver to keep
-track of multiple open files.
-
-ENOTOPEN is returned if the context ID is not active.
-
-EEOF is returned if no value can be returned, as the file
-pointer is at the end of the file. EEOF is not returned when
-successfully reading the final byte; it is returned on
-the following read attempt.
-
-EIO is a driver-specific error.
-
-
-\section{Function: write\_byte}
-
-\textbf{Function \#:} 10 \\
-\textbf{Input:} A = Context ID, r0 = Byte value \\
+\textbf{Call address:} \$c003 \\
+\textbf{Input:} None \\
 \textbf{Output:} None \\
-\textbf{Errors:} ENOTOPEN, ENOTFILE, EIO
+\textbf{Errors:} None
 
-Writes one byte to a file.
+This function does a cold reset of the system. It is called automatically when
+the system is reset. It is also possible to call the function while
+running the system.
 
-The context ID is used internally by the device driver to keep
-track of multiple open files.
+The function frees all banked RAM and initializes the core device drivers:
 
-ENOTOPEN is returned if the context ID is not active.
+\begin{enumerate}\addtocounter{enumi}{-1}
+    \item Terminal driver.
+    \item Generic I2C driver.
+    \item PS/2 keyboard driver.
+    \item PS/2 mouse driver.
+    \item SNES game controller driver.
+    \item SD card driver.
+\end{enumerate}
 
-ENOTFILE is returned if attempting to write or append
-to a directory.
+
+\subsection{Function: alloc}
+
+\textbf{Call address:} \$c006 \\
+\textbf{Input:} A = RAM bank \\
+\textbf{Output:} A = RAM bank \\
+\textbf{Registers affected:} TBD... \\
+\textbf{Errors:} ENOMEM, EMEMINUSE
+
+The X16 has no hardware memory management. The Kernel's memory management functions 
+(alloc and free) keep track of which part of banked RAM is free to use. All well-behaved
+applications should use these functions. They may otherwise overwrite custom
+device drivers loaded into banked RAM.
+
+RAM bank 0 is used by the Kernel and can't be allocated for other purposes.
+
+If this function is called with A = 0, it will search for and allocate the next available
+RAM bank. Error ENOMEM is set if there is no free memory.
+
+If the function is called with A > 0, it will attempt to allocate the specified RAM bank.
+EMEMINUSE is returned if that bank is already allocated.
+
+A successfully allocated RAM bank is returned in the A register.
+
+
+\subsection{Function: free}
+
+\textbf{Call address:} \$c009 \\
+\textbf{Input:} A = RAM bank \\
+\textbf{Output:} None \\
+\textbf{Registers affected:} TBD... \\
+\textbf{Errors:} EINVAL
+
+This function frees a RAM bank that was allocated with the alloc function.
+
+RAM bank 0 is used by the system and may not be freed. If this function is
+called with A = 0, the EINVAL error is returned.
+
+
+\subsection{Function: device\_register}
+
+\textbf{Call address:} \$c00c \\
+\textbf{Input:} X = Device ID, r0-1 = Driver address, r2 = Driver bank \\
+\textbf{Output:} X = Device ID \\
+\textbf{Registers affected:} A, X, Y, P \\
+\textbf{Errors:} ENODEVSPC, EDEVBUSY, EIO
+
+The function registers a device driver that is already present in memory.
+
+The system's base drivers needed to boot the system are embedded into
+the Kernel ROM bank, and are automatically registered and initialized by
+the reset function.
+
+If called with X = 255, the first free device ID will be used. Otherwise, the function 
+attempts to use the specified device ID.
+
+The driver's on\_register function is automatically invoked when calling this function. 
+The Kernel's device table is updated with information on the new driver, 
+including flags returned by the on\_register function.
+
+The ENODEVSPC error is returned if the driver table is full.
+
+The EDEVBUSY error is returned if the specified device ID is already in use.
+In that case you must first call device\_unregister to free the current driver.
 
 EIO is a driver-specific error.
 
 
-\section{Function: write\_block}
+\subsection{Function: device\_unregister}
 
-\textbf{Function \#:} 12 \\
-\textbf{Input:} A = Context ID, r0-1 = Buffer size, r2-3 = Buffer address, r4 = Buffer bank \\
+\textbf{Call address:} \$c00f \\
+\textbf{Input:} X = Device ID \\
+\textbf{Output:} None \\
+\textbf{Registers affected:} A, Y, P \\
+\textbf{Errors:} EINVAL, ENODEV, EDEVBUSY, EIO
+
+Unregisters the specified device driver.
+
+EINVAL is returned if the device ID is not valid.
+
+ENODEV is returned if the specified driver is not present.
+
+The EDEVBUSY error is returned if the device driver is linked to an open file.
+
+EIO is a driver-specific error.
+
+
+\subsection{Function: file\_open}
+
+\textbf{Call address:} \$c012\\
+\textbf{Input:} X = File handle, Y = Device ID, A = Flags, r0-1 = Path address, r2 = Path bank \\
+\textbf{Output:} X = File handle, Y = Context ID, A = Flags \\
+\textbf{Registers affected:} A, X, Y, P \\
+\textbf{Errors:} ENODEV, ENOFILESPC, EFILEOPEN, ENOTFILE, ENOTFOUND, EINVAL, EIO
+
+Opens a file using the specified device driver.
+
+If the X register is set to \$ff, the new file is linked to the next available file handle. 
+Otherwise, the function attempts to use the specified file handle. The file handle may not be
+a standard stream.
+
+The file is opened using the device driver specified in the Y register.
+
+The following flags may be selected when opening a file:
+
+\begin{itemize}   
+    \item Bit 0: Set if opened for reading.
+    \item Bit 1: Set if opened for writing.
+    \item Bit 2: Set if opened for appending.
+\end{itemize}
+
+The path must be a null-terminated string.
+
+If successfully opened, the file is entered into the file table. The file
+handle is returned in the X register and the driver's file context ID is
+returned in the Y register. The context is managed by the driver, and is used 
+by the driver to keep track of multiple files that are opened at the same time.
+The file flags are returned in the A register. In addition to the flags set
+as input to this function, bit 3 is set if a file and unset if a directory, and
+bit 7 is set if the file was successfully opened.
+
+ENODEV is returned if no driver is linked to the specified device ID.
+
+The ENOFILESPC error is set if the file table is full. There can be at most 16 open files
+at any given time. The same error is also returned if the number of files the driver
+can handle is exceeded.
+
+The EFILEOPEN error is returned if you try to link a new file to a file handle that is already in use.
+
+ENOTFILE is returned if attempting to write or append to a directory.
+
+The function fails with ENOTFOUND if the file is not found.
+
+The EINVAL error is returned if the device driver doesn't have the capabilities
+requested in the flags argument.
+
+EIO is a driver-specific error.
+
+
+\subsection{Function: file\_read\_byte}
+
+\textbf{Call address:} \$c015\\
+\textbf{Input:} X = File handle or standard stream \\
+\textbf{Output:} A = Value \\
+\textbf{Registers affected:} A, P \\
+\textbf{Errors:} ENOTOPEN, EINVAL, EEOF, EIO
+
+Reads one byte from the specified file.
+
+The ENOTOPEN error is returned if the specified file handle is not open.
+
+The EINVAL error is set if the file is not opened for reading.
+
+EEOF is returned if the read operation was attempted at end of the file and 
+no byte value was returned. A successful read operation of the final byte does 
+not return EEOF; the caller receives EEOF on the following read attempt.
+
+EIO is a driver-specific error.
+
+
+\subsection{Function: file\_read\_block}
+
+\textbf{Call address:} \$c018\\
+\textbf{Input:} X = File handle or standard stream, r0-1 = Requested number of bytes, r2-3 = Buffer address, r4 = Buffer bank \\
+\textbf{Output:} r5-6 = Number of bytes read \\
+\textbf{Registers affected:} A, P, r0-1, r5-6 \\
+\textbf{Errors:} ENOTOPEN, EINVAL, EEOF, EIO
+
+Reads a block from the specified file, at most the requested number of bytes. It is not guaranteed that
+you get the requested number of bytes.
+
+The ENOTOPEN error is returned if the specified file handle is not open.
+
+The EINVAL error is returned if the file is not opened for reading.
+
+EEOF is set if the read operation was attempted at end of the file and 
+no byte value was returned. A successful read operation of the final byte does 
+not return EEOF; the caller receives EEOF on the next read attempt.
+
+EIO is a driver-specific error.
+
+
+\subsection{Function: file\_write\_byte}
+
+\textbf{Call address:} \$c01b\\
+\textbf{Input:} X = File handle or standard stream, A = Byte value \\
+\textbf{Output:} None \\
+\textbf{Registers affected:} A, P \\
+\textbf{Errors:} ENOTOPEN, ENOTFILE, EINVAL, EIO
+
+Writes one byte to the specified file.
+
+The ENOTOPEN error is returned if the specified file handle is not open.
+
+ENOTFILE is returned if attempting to write or append
+to a directory.
+
+The EINVAL error is returned if the file is not opened for writing or appending.
+
+EIO is a driver-specific error.
+
+
+\subsection{Function: file\_write\_block}
+
+\textbf{Call address:} \$c01e\\
+\textbf{Input:} X = File handle or standard stream, r0-1 = Buffer size, r2-3 = Buffer address, r4 = Buffer bank \\
 \textbf{Output:} r5-6 = Number of bytes written \\
-\textbf{Errors:} ENOTOPEN, ENOTFILE, EIO
+\textbf{Registers affected:} A, P, r5-6 \\
+\textbf{Errors:} ENOTOPEN, ENOTFILE, EINVAL, EIO
 
-Writes one block of bytes to a file.
+Writes one block to the specified file, at most the entire buffer size passed in r0-1.
 
-The size of a block is driver-specific. It is not guaranteed that all requested
-bytes are written to the file. The number of bytes actually written is returned in r5-6.
-
-The context ID is used internally by the device driver to keep
-track of multiple open files.
-
-ENOTOPEN is returned if the context ID is not active.
+The ENOTOPEN error is returned if the specified file handle is not open.
 
 ENOTFILE is returned if attempting to write or append
 to a directory.
 
+The EINVAL error is returned if the file is not opened for writing or appending.
+
 EIO is a driver-specific error.
 
 
-\section{Function: seek}
+\subsection{Function: file\_seek}
 
-\textbf{Function \#:} 14 \\
-\textbf{Input:} A = Context ID, r0-3 = New position \\
-\textbf{Output:} r0-3 = Current position \\
-\textbf{Errors:} EINVAL, ENOTOPEN, EIO
+\textbf{Call address:} \$c021\\
+\textbf{Input:} X = File handle or standard stream, r0-3 = File position \\
+\textbf{Output:} r0-3 = File position \\
+\textbf{Registers affected:} A, P, r0-3 \\
+\textbf{Errors:} ENOTOPEN, EINVAL, EIO
 
 Moves the file pointer to the requested position.
 
 The file position after this call is returned in r0-3.
 
-Seeking is only supported on files opened for reading. Attempting to 
-seek on a file opened for writing or appending returns 
-the EINVAL error.
-
 EINVAL is also returned if the device driver doesn't support
 seeking.
 
-The ENOTOPEN error is returned if the specified file context ID is
-not active.
+The ENOTOPEN error is returned if the specified file handle is not open.
 
 EIO is a driver-specific error.
 
 
-\section{Function: position}
+\subsection{Function: file\_position}
 
-\textbf{Function \#:} 16 \\
-\textbf{Input:} A = Context ID \\
+\textbf{Call address:} \$c024\\
+\textbf{Input:} X = File handle or standard stream \\
 \textbf{Output:} r0-3 = File position \\
-\textbf{Errors:} EINVAL, ENOTOPEN, EIO
+\textbf{Registers affected:} A, P, r0-3 \\
+\textbf{Errors:} ENOTOPEN, EINVAL, EIO
 
 Returns the current position in the specified file in r0-3.
 
-ENOTOPEN is returned if the context ID is not active.
+ENOTOPEN is returned if the file is not open.
 
 EINVAL can be returned if the driver doesn't support
 reading the file positions.
@@ -260,89 +473,175 @@ reading the file positions.
 EIO is a driver-specific error.
 
 
-\section{Function: close}
+\subsection{Function: file\_close}
 
-\textbf{Function \#:} 18 \\
-\textbf{Input:} A = Context ID \\
+\textbf{Call address:} \$c027\\
+\textbf{Input:} X = File handle or standard stream \\
 \textbf{Output:} None \\
-\textbf{Errors:} ENOTOPEN, EIO
+\textbf{Registers affected:} A, P \\
+\textbf{Errors:} EINVAL, ENOTOPEN, EIO
 
-If applicable, the driver should keep record of the number of references made to a specific
-file context. The reference count is decremented on each call to close. Typically, the file
-context is closed not until the reference count is 0.
+Closes the specified file and removes it from the file table.
 
-ENOTOPEN is returned if the context ID is not active.
+ENOTOPEN is returned if the file handle is not open.
 
 EIO is a driver-specific error.
 
 
-\section{Function: ioctl}
+\subsection{Function: file\_ioctl}
 
-\textbf{Function \#:} 20 \\
-\textbf{Input:} A = Context ID, r0 = Device type, r1 = Command, r2 = Input length, r3-4 = Input data or input buffer address, r5 = Input buffer bank,
+\textbf{Call address:} \$c02a\\
+\textbf{Input:} X = File handle or standard stream, r0 = Device type, r1 = Command, r2 = Input length, r3-4 = Input data or input buffer address, r5 = Input buffer bank,
 r6-7 = Output buffer address, r8 = Output buffer bank, r9 = Output buffer max length \\
 \textbf{Output:} A = Output length \\
-\textbf{Errors:} EIO
+\textbf{Registers affected:} A, P \\
+\textbf{Errors:} ENOTOPEN, EINVAL, EIO
 
-This function executes a driver-specific control command.
+This function executes a device-specific control command.
 
-The file context ID is passed in the A register. The driver may ignore the context ID if it is not relevant
-to the control command.
+The file handle is given in order to let the command affect a specific file context. 
+Device drivers may, however, ignore the file context if it's not relevant to the command.
+ENOTOPEN is returned if the file is not open. 
 
-The device type is passed in r0. A driver for a specific device type is expected to
-handle certain control commands.
+The type of device that the command is meant for is specified in the A register. EINVAL 
+is returned if the driver doesn't support commands for the specified device type.
 
 The control command is specified in r1. The two most significant bits are used to flag if the input 
-(r3-5) and output (r6-8) are direct values or buffer pointers. Direct values can be at most two bytes long.
+(r3-4) and output (r6-7) are direct values (max two bytes) or buffer pointers:
 
 \begin{itemize}
     \item Bit 7: Set if output is a direct value, clear if output is a buffer pointer.
     \item Bit 6: Set if input is a direct value, clear if input is a buffer pointer.
 \end{itemize}
 
-The input is specified in r2-5:
-
-\begin{itemize}
-    \item r2: Input length.
-    \item r3-4: A direct value (r1 bit 6 set) set by the driver or input buffer address set by the caller (r1 bit 6 clear).
-    \item r5: Input buffer bank set by the caller (r1 bit 6 clear)
-\end{itemize}
-
-The output is specified in r6-9 and the A register:
-
-\begin{itemize}
-    \item r6-7: A direct value (r1 bit 7 set) set by the driver or output buffer address set by the caller (r1 bit 7 clear).
-    \item r8: Output buffer bank set by the caller (r1 bit 7 clear).
-    \item A: Output length set by the driver.
-    \item r9: Output max length set by the caller.
-\end{itemize}
+The function returns the output length in the A register. If the output is a direct value, it is returned
+in r6-7. Otherwise, the output buffer pointer and bank are returned in r6-8.
 
 EIO is a driver-specific error.
 
 
-\section{Function: on\_irq}
+\subsection{Function: std\_set}
 
-\textbf{Function \#:} 22 \\
-\textbf{Input:} None \\
+\textbf{Call address:} \$c02d\\
+\textbf{Input:} X = File handle, Y = Standard stream \\
 \textbf{Output:} None \\
-\textbf{Errors:} EIO
+\textbf{Registers affected:} A, P \\
+\textbf{Errors:} ENOTOPEN, EINVAL
 
-This function is only intended to be called by the kernel's
-IRQ handler.
+Connects an open file to a standard stream.
 
-It can be used by device drivers that need to be updated
-once every interrupt, for instance terminals.
+ENOTOPEN is returned if the file referenced by X is not open.
+
+EINVAL is returned if the standard stream is not valid.
+
+
+\subsection{Function: std\_get}
+
+\textbf{Call address:} \$c030\\
+\textbf{Input:} Y = Standard stream \\
+\textbf{Output:} A = File handle \\
+\textbf{Registers affected:} X, P \\
+\textbf{Errors:} EINVAL
+
+Returns file handle connected to a standard stream.
+
+EINVAL is returned if the standard stream is not valid.
+
+
+\subsection{Function: stdin\_read}
+
+\textbf{Call address:} \$c033\\
+\textbf{Input:} None \\
+\textbf{Output:} A = Byte value \\
+\textbf{Registers affected:} A, P \\
+\textbf{Errors:} ENOTOPEN, EINVAL, EEOF, EIO
+
+Reads one byte from STDIN, i.e. file handle 0.
+
+The ENOTOPEN error is returned if STDIN is not open.
+
+The EINVAL error is set if STDIN is not opened for reading.
+
+EEOF is returned if the read operation was attempted at end of the file and 
+no byte value was returned. A successful read operation of the final byte does 
+not return EEOF; the caller receives EEOF on the following read attempt. This
+doesn't normally happen when STDIN is connected to a keyboard that
+has an endless stream conceptually.
 
 EIO is a driver-specific error.
 
 
-\section{Function: driver\_string}
+\subsection{Function: stdout\_write}
 
-\textbf{Function \#:} 24 \\
+\textbf{Call address:} \$c036\\
+\textbf{Input:} A = Byte value \\
+\textbf{Output:} None \\
+\textbf{Registers affected:} A, P \\
+\textbf{Errors:} ENOTOPEN, EINVAL, EIO
+
+Writes one byte to STDOUT, i.e. file handle 1.
+
+The ENOTOPEN error is returned if STDOUT is not open.
+
+The EINVAL error is returned if STDOUT is not opened for writing or appending.
+
+EIO is a driver-specific error.
+
+
+\subsection{Function: get\_ticks}
+
+\textbf{Call address:} \$c039 \\
 \textbf{Input:} None \\
-\textbf{Output:} r0-1 = String address, r2 = String bank \\
+\textbf{Output:} A = Counter low, X = Counter mid, Y = Counter high \\
+\textbf{Registers affected:} A, X, Y, P \\
 \textbf{Errors:} None
 
-This function returns a pointer to a null-terminated string
-that holds a descriptive name for the driver, for instance
-"x16-terminal v 1.0".
+Returns the jiffy clock tick counter that is
+incremented on every IRQ (60 times per second).
+
+
+\subsection{Function: set\_ticks}
+
+\textbf{Call address:} \$c03c\\
+\textbf{Input:} A = Counter low, X = Counter mid, Y = Counter high \\
+\textbf{Output:} None \\
+\textbf{Registers affected:} None \\
+\textbf{Errors:} None
+
+Sets the jiffy clock tick counter that is
+incremented on every IRQ (60 times per second).
+
+
+\subsection{Function: get\_errmsg}
+
+\textbf{Call address:} \$c03f\\
+\textbf{Input:} None \\
+\textbf{Output:} A = Error number, r0-1 = Error message address, r2 = Error message bank \\
+\textbf{Registers affected:} A, r0-2 \\
+\textbf{Errors:} None
+
+Returns the last error number in the A register and a pointer to
+the last error message, that is always a null-terminated string.
+
+
+\subsection{Function: set\_errmsg}
+
+\textbf{Call address:} \$c042\\
+\textbf{Input:} A = Error number, r0-1 = Error message address, r2 = Error message bank \\
+\textbf{Output:} None \\
+\textbf{Registers affected:} None \\
+\textbf{Errors:} None
+
+Sets the error number and message that can be retrieved with the
+get\_errmsg function.
+
+
+\subsection{Function: sys\_info}
+
+\textbf{Call address:} \$c045\\
+\textbf{Input:} None \\
+\textbf{Output:} r0-2 = Kernel version (r0 major, r1 minor, r2 patch), r3-4 = String address in ROM bank 0 \\
+\textbf{Registers affected:}  None \\
+\textbf{Errors:} None
+
+Returns the Kernel version, and a plain null-terminated text description of the system.

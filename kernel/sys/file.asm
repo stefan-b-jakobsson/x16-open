@@ -34,13 +34,14 @@
 .export file_init
 .export file_open, file_close
 .export file_read_byte, file_read_block, stdin_read
-.export file_write_byte, file_write_block, stdout_write
+.export file_write_byte, file_write_block, stdout_write, stderr_write
 .export file_seek, file_position
 .export file_ioctl
 .export std_get, std_set
 
 ; Imports
 .import device_call
+.import error_writemsg
 
 ; *****************************************************************************
 ; Kernel file table
@@ -81,6 +82,7 @@
     bcs err
     stx std_streams+STDIN-$80   ; Connect file handle to STDIN
     stx std_streams+STDOUT-$80  ; Connect file handle to STDOUT
+    stx std_streams+STDERR-$80  ; Connect file handle to STDOUT
 
     ; File #1: Keyboard as STDKEYBOARD
     ldx #1
@@ -180,16 +182,19 @@ prepare:
 err_open:
     ; File open
     lda #EFILEOPEN
+    jsr error_writemsg
     bra err
 
 err_invalid:
     ; Invalid file handle
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_toomany:
     ; Too many files
     lda #ENOFILESPC
+    jsr error_writemsg
 
 err:
     plx ; Restore stack
@@ -254,11 +259,13 @@ isopen:
 err_invalid:
     ; Invalid file handle
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notopen:
     ; File not open
     lda #ENOTOPEN
+    jsr error_writemsg
     bra err
 
 err_driver:
@@ -326,11 +333,13 @@ isopen:
 err_invalid:
     ; Invalid file handle
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notopen:
     ; File closed or not opened for reading
     lda #ENOTOPEN
+    jsr error_writemsg
     bra err
 
 err_driver:
@@ -399,11 +408,13 @@ isopen:
 err_invalid:
     ; Invalid file handle
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notopen:
     ; File closed or not opened for reading
     lda #ENOTOPEN
+    jsr error_writemsg
     bra err
 
 err_driver:
@@ -477,11 +488,13 @@ isopen:
 err_invalid:
     ; Invalid file handle
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notopen:
     ; File closed or not opened for writing or appending
     lda #ENOTOPEN
+    jsr error_writemsg
 
 err:
     ; Restore X, Y and r0 from stack
@@ -550,11 +563,13 @@ isopen:
 err_invalid:
     ; Invalid file handle
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notopen:
     ; File closed or not opened for writing or appending
     lda #ENOTOPEN
+    jsr error_writemsg
     bra err
 
 err_driver:
@@ -598,10 +613,12 @@ err:
 
 err_invalid:
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notopen:
     lda #ENOTOPEN
+    jsr error_writemsg
 
 err:
     sec
@@ -629,6 +646,7 @@ err:
 
 err_invalid:
     lda #EINVAL
+    jsr error_writemsg
     sec
     rts
 .endproc
@@ -668,8 +686,30 @@ err_invalid:
     ; Backup X on stack
     phx
 
-    ; Read byte
+    ; Write byte
     ldx #STDOUT
+    jsr file_write_byte
+
+    ; Restore X and exit
+    plx
+    rts
+.endproc
+
+; *****************************************************************************
+; Purpose...............: Writes a byte to STDERR
+; Input.................: A         Byte value
+; Output................: None
+; Preparatory routines..: file_open
+; Errors................: C         Set on erro
+;                         A         Error code, ENOTOPEN, EINVAL, EIO
+; Registers affected....: A, P
+; Credits...............: New implementation
+.proc stderr_write
+    ; Backup X on stack
+    phx
+
+    ; Write byte
+    ldx #STDERR
     jsr file_write_byte
 
     ; Restore X and exit
@@ -727,11 +767,13 @@ isopen:
 err_invalid:
     ; Invalid file handle
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notopen:
     ; File closed or not opened for reading
     lda #ENOTOPEN
+    jsr error_writemsg
     bra err
 
 err_driver:
@@ -793,11 +835,13 @@ isopen:
 err_invalid:
     ; Invalid file handle
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notopen:
     ; File not open
     lda #ENOTOPEN
+    jsr error_writemsg
     bra err
 
 err_driver:
@@ -867,11 +911,13 @@ isopen:
 err_invalid:
     ; Invalid file handle
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notopen:
     ; File not open
     lda #ENOTOPEN
+    jsr error_writemsg
     bra err
 
 err_driver:

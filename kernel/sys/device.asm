@@ -40,6 +40,7 @@
 .import ps2kbd_dispatch
 .import sdcard_dispatch
 .import file_open
+.import error_writemsg
 
 ; *****************************************************************************
 ; Global device table
@@ -217,16 +218,19 @@ set_addr:
 err_toomany:
     ; Too many devices
     lda #ENODEVSPC
+    jsr error_writemsg
     bra err
 
 err_invalid:
     ; Invalid driver ID
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_busy:
     ; Device ID is already used
     lda #EDEVBUSY
+    jsr error_writemsg
 
 err_driver:
     ; Driver error
@@ -287,14 +291,17 @@ err:
 
 err_invalid:
     lda #EINVAL
+    jsr error_writemsg
     bra err
 
 err_notpresent:
     lda #ENODEV
+    jsr error_writemsg
     bra err
 
 err_busy:
     lda #EDEVBUSY
+    jsr error_writemsg
     bra err
 
 err_driver:
