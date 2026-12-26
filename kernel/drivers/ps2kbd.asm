@@ -24,6 +24,8 @@
 ; POSSIBILITY OF SUCH DAMAGE.
 ; *****************************************************************************
 
+.include "device.inc"
+.include "file.inc"
 .include "regs.inc"
 .include "io.inc"
 .include "keycode.inc"
@@ -125,7 +127,7 @@ jmp_table:
     jsr load_layout
 
     ; Set device flags
-    lda #%10000001
+    lda #(DEVICE_READING | DEVICE_ENABLE_IRQ)
     
     ; Exit
     clc
@@ -145,7 +147,7 @@ jmp_table:
 ; Credits...............: New implementation, not based on previous work
 .proc open
     ldy #0 ; File context
-    lda #%10001001 ; Flags: for reading + a file, not a directory + opened successfully
+    lda #(FILE_FOR_READING | FILE_IS_OPEN)
     clc
     jmp driver_exit
 .endproc
@@ -160,28 +162,30 @@ jmp_table:
 ; Preserved registers...: None
 ; Credits...............: New implementation, not based on previous work
 .proc read_byte
-    ; Check if buffer is empty
+    ; Check if buffer is empty - It's a ring buffer => head=tail, if empty 
     ldx buf_head
     cpx buf_tail
     beq empty
 
-    ; Get value
+    ; Else get value from head of buffer
     lda buf,x
 
-    ; Calculate new head position in the ring buffer
+    ; Calculate next head position
     inx
     cpx #BUFSIZE
-    bcc exit
+    bcc set_head
     ldx #0
-exit:
+
+set_head:
     stx buf_head
+
+exit:
     clc
     jmp driver_exit
 
 empty:
     lda #0
-    clc
-    jmp driver_exit
+    bra exit
 .endproc
 
 ; *****************************************************************************
@@ -298,7 +302,7 @@ fetch_kbd:
     ldx #$42 ; I2C address
     ldy #$07 ; SMC function ID
     jsr i2c_read_byte
-    bne update_modifier
+    bne update_modifier ; Continue if the SMC returned > 0, else exit
 
 exit:
     rts
@@ -311,7 +315,7 @@ update_modifier:
     and #%01111111
 
     ; Check if it is one of the modifier keys
-    ldx #6
+    ldx #MODIFIER_KEY_COUNT
 update_modifier_lookup:
     cmp modifier_keynum-1,x
     beq update_modifier_match ; It is a modifier key
@@ -336,6 +340,7 @@ update_modifier_key_up:
     rts
 
 assert_keydown:
+    ; It was not a modifier key, assert that it's a key down event or exit
     ply ; Restore key number from stack
     bpl toggle_capslock
     rts
@@ -343,20 +348,20 @@ assert_keydown:
 toggle_capslock:
     cpy #KEYCODE_CAPSLOCK ; Check if Caps Lock key number
     bne assert_buffer_not_full ; No, continue
-    lda modifier_state ; Yes, toggle Caps Lock state
-    eor #MOD_CAPSLOCK ; Toggle bit
+    lda modifier_state ; Yes, ...
+    eor #MOD_CAPSLOCK ; ... toggle Caps Lock bit
     sta modifier_state
     rts
 
 assert_buffer_not_full:
-    ; Calculate next ring buffer tail
+    ; Calculate next buffer tail
     lda buf_tail ; Get current tail
     inc
     cmp #BUFSIZE ; Check if less than buffer size
     bcc :+
     lda #0 ; Wrap around to 0
 :   cmp buf_head ; Check if next tail is same as head = buffer full
-    beq exit
+    beq exit ; Next tail would be equal to head => buffer is full, exit
     pha ; Store next tail on stack
 
 apply_capslock:
@@ -448,7 +453,7 @@ apply_deadkey:
     cpx #$ff
     beq lookup_deadkey ; No, continue
 
-    ; It was a dead key, now search the list of key combinations
+    ; Previous key was a dead key, now search the list of key combinations
     ldy KEYMAP_DK_INDEX+1,x ; Start index of next dead key group
     sty deadkey_index
     ldy KEYMAP_DK_INDEX,x ; Start index of this dead key group
@@ -513,6 +518,7 @@ modifier_keybit:
     .byt MOD_SHIFT, MOD_SHIFT, MOD_CTRL, MOD_CTRL, MOD_ALT, MOD_ALTGR
 bitmask:
     .byt 1, 2, 4, 8, 16, 32, 64, 128
+MODIFIER_KEY_COUNT = modifier_keybit-modifier_keynum
 
 .segment "KRAM_KBD"
     BUFSIZE = 10
